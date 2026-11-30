@@ -131,6 +131,17 @@ wizard warns before you spend anything if a combination is likely to come back
 empty, and if a search does return nobody the results screen breaks down who was
 turned away, by which requirement, and what to change.
 
+**Writing to a lead happens where you found them, from your own account.** *Draft
+outreach* picks the network the lead came from — Instagram, Facebook or LinkedIn —
+and the draft knows where it goes: one click copies the text and opens the chat
+(`ig.me/m/…`, `m.me/…`) or, on LinkedIn, the profile, with a short connection-request
+note alongside the message for people you are not connected to. You paste and press
+Send; back in the app you confirm, and the lead becomes *Contacted* with the words as
+sent kept in its history. The app sends nothing itself: none of the three networks
+lets an app start a conversation for a person (Instagram and Messenger only answer
+people who wrote first, LinkedIn's messaging API is partner-only), so the click is
+yours and so is the account.
+
 A result is two lists, not one. Alongside the people a search selected, it keeps
 every candidate it turned away — with the address, the reason in words, and
 whether anybody ever opened the page. That last column is the point: a candidate
@@ -393,7 +404,11 @@ MIHI / Spain brief from the spec, which is the fastest way to walk the whole flo
   searches and leads, but no earlier period is stored, so the tiles show no change.
 * **No authentication.** Every request is attributed to one owner row, though
   every query is already scoped by `user_id`. Phase 8.
-* **Outreach drafts come from a template**, not a model, and are not stored.
+* **Outreach drafts are written by the model when `OPENAI_API_KEY` is set**, in one of
+  the interface's three languages (the app's own by default); switching language
+  translates the text in the box, edits included. Without a key, or when the call
+  fails, hand-written templates in the same three languages stand in, marked
+  *Template*. What you confirm as sent is stored; drafts are not.
 * **Offline runs are paced deliberately** (`PIPELINE_STEP_DELAY_MS=250`): the
   stand-in adapters answer instantly and the progress screen would otherwise never
   be seen. Live searches ignore it.

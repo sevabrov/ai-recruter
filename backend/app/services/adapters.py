@@ -35,6 +35,7 @@ from app.services.extraction.signal_detector import (
     LlmSignalDetector,
     SignalDetector,
 )
+from app.services.leads.outreach_writer import OpenAIOutreachWriter, OutreachWriter
 from app.services.scraping.base import ExtractionCost, PageReader, ProfileExtractor
 from app.services.scraping.browser_reader import (
     BrowserPageReader,
@@ -273,6 +274,18 @@ def build_brief_parser(settings: Settings) -> ResilientBriefParser:
         else None
     )
     return ResilientBriefParser(model)
+
+
+def build_outreach_writer(settings: Settings) -> OutreachWriter | None:
+    """The model writes outreach whenever there is a key; None means the templates."""
+    if not settings.openai_api_key:
+        return None
+    return OpenAIOutreachWriter(
+        settings.openai_api_key,
+        model=settings.openai_model,
+        endpoint=settings.openai_endpoint,
+        timeout_seconds=settings.openai_timeout_seconds,
+    )
 
 
 def stage_modes(settings: Settings) -> dict[str, str]:

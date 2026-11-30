@@ -163,11 +163,11 @@ def test_outreach_draft_uses_the_lead_and_the_chosen_tone(client):
 
     email = client.post(
         f"/leads/{lead['id']}/outreach",
-        json={"channel": "email", "tone": "formal", "language": "Spanish"},
+        json={"channel": "email", "tone": "formal", "language": "en"},
     ).json()
     dm = client.post(
         f"/leads/{lead['id']}/outreach",
-        json={"channel": "instagram_dm", "tone": "warm", "language": "Spanish"},
+        json={"channel": "instagram_dm", "tone": "warm", "language": "en"},
     ).json()
 
     first_name = lead["name"].split(" ")[0]

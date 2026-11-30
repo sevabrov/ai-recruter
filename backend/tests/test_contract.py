@@ -34,6 +34,7 @@ LEAD_KEYS = {
     "saved",
     "archived",
     "notes",
+    "outreach",
     "createdAt",
 }
 

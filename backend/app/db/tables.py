@@ -177,6 +177,15 @@ class LeadRow(Base):
         # async session must not lazy-load on attribute access.
         lazy="selectin",
     )
+    outreach: Mapped[list["OutreachMessageRow"]] = relationship(
+        back_populates="lead",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="OutreachMessageRow.sent_at, OutreachMessageRow.id",
+        # Loaded with the lead for the same reason as notes: the lead page shows
+        # them, and the outreach dialog warns before a second message.
+        lazy="selectin",
+    )
 
 
 class SearchRejectionRow(Base):
@@ -245,6 +254,30 @@ class LeadNoteRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     lead: Mapped[LeadRow] = relationship(back_populates="notes")
+
+
+class OutreachMessageRow(Base):
+    """
+    A message the user confirmed they sent from their own account. Appended one
+    at a time, like a note — the app never sends anything itself, so a row is the
+    user's record that it went out, with the words as they were sent.
+    """
+
+    __tablename__ = "outreach_messages"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    lead_id: Mapped[str] = mapped_column(
+        ForeignKey("leads.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    channel: Mapped[str] = mapped_column(String(32), nullable=False)
+    tone: Mapped[str] = mapped_column(String(32), nullable=False)
+    language: Mapped[str] = mapped_column(String(40), nullable=False)
+    subject: Mapped[str | None] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    recipient: Mapped[str | None] = mapped_column(Text)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    lead: Mapped[LeadRow] = relationship(back_populates="outreach")
 
 
 class JobRow(Base):

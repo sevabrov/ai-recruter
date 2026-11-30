@@ -449,6 +449,8 @@ export interface Lead {
   saved: boolean;
   archived: boolean;
   notes: LeadNote[];
+  /** Messages the user confirmed they sent, oldest first. */
+  outreach: SentOutreach[];
   createdAt: string;
   updatedAt?: string;
 }
@@ -488,21 +490,74 @@ export interface UpdateLeadInput {
 
 /* ---------------------------------------------------------------- outreach */
 
-export type OutreachChannel = "instagram_dm" | "linkedin_dm" | "email";
+export type OutreachChannel = "instagram_dm" | "facebook_dm" | "linkedin_dm" | "email";
 export type OutreachTone = "warm" | "direct" | "formal";
+
+/** Drafts are written in one of the interface's languages, and only those. */
+export type OutreachLanguage = "uk" | "en" | "ru";
 
 export interface OutreachRequest {
   channel: OutreachChannel;
   tone: OutreachTone;
+  /** A language code for new drafts; older sent records may hold a language name. */
   language: string;
+}
+
+/** The text the user has in the dialog now, edits included. */
+export interface OutreachText {
+  subject?: string | null;
+  body: string;
+  inviteNote?: string | null;
+}
+
+export interface OutreachDraftRequest extends OutreachRequest {
+  language: OutreachLanguage;
+  /** On a language switch: translate this text rather than writing a new one. */
+  translate?: OutreachText | null;
+}
+
+/**
+ * Where a message goes. `chatUrl` opens the conversation in the user's own
+ * logged-in browser (ig.me, m.me); without one, `profileUrl` is where they press
+ * "Message" themselves (always the case on LinkedIn).
+ */
+export interface OutreachRecipient {
+  /** Handle without "@", LinkedIn slug or email address. */
+  address: string;
+  profileUrl?: string | null;
+  chatUrl?: string | null;
 }
 
 export interface OutreachMessage extends OutreachRequest {
   id: string;
   leadId: string;
-  subject?: string;
+  subject?: string | null;
   body: string;
+  /** Absent when the lead has no profile or address on this channel. */
+  recipient?: OutreachRecipient | null;
+  /** The longest text the channel takes; absent for email. */
+  maxLength?: number | null;
+  /** LinkedIn only: the note for a connection request, under its own limit. */
+  inviteNote?: string | null;
+  inviteNoteMaxLength?: number | null;
+  /** Who wrote the words: the model, or the templates when it is unavailable. */
+  writer: "openai" | "template";
   createdAt: string;
+}
+
+/** The message as the user actually sent it — possibly edited after drafting. */
+export interface SentOutreachInput extends OutreachRequest {
+  subject?: string | null;
+  body: string;
+  recipient?: string | null;
+}
+
+export interface SentOutreach extends OutreachRequest {
+  id: string;
+  subject?: string | null;
+  body: string;
+  recipient?: string | null;
+  sentAt: string;
 }
 
 /* --------------------------------------------------------------- dashboard */
@@ -623,7 +678,9 @@ export interface LeadService {
   get(id: string): Promise<Lead>;
   update(id: string, input: UpdateLeadInput): Promise<Lead>;
   addNote(id: string, body: string): Promise<Lead>;
-  generateOutreach(id: string, request: OutreachRequest): Promise<OutreachMessage>;
+  generateOutreach(id: string, request: OutreachDraftRequest): Promise<OutreachMessage>;
+  /** Record a message the user sent from their own account; the lead becomes contacted. */
+  recordSentOutreach(id: string, input: SentOutreachInput): Promise<Lead>;
   facets(): Promise<{ countries: string[]; platforms: Platform[] }>;
 }
 

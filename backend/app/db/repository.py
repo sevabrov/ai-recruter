@@ -17,7 +17,7 @@ from typing import Protocol
 
 from app.models.common import Platform
 from app.models.job import Job
-from app.models.lead import Lead, LeadNote
+from app.models.lead import Lead, LeadNote, SentOutreach
 from app.models.query import LeadPoint, LeadQuery, LeadStats, Page
 from app.models.rejection import RejectedCandidate, RejectionReason
 from app.models.scrape import ScrapeRecord, SourceReliability
@@ -85,6 +85,9 @@ class Repository(Protocol):
         """
 
     async def add_note(self, lead_id: str, note: LeadNote) -> None: ...
+
+    async def add_outreach(self, lead_id: str, message: SentOutreach) -> None:
+        """Append a sent message to the lead's record, the way `add_note` does."""
 
     async def lead_facets(self, user_id: str) -> tuple[list[str], list[Platform]]:
         """Countries and platforms actually present, for the filter menus."""

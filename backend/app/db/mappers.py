@@ -15,9 +15,17 @@ models from `app/models/`; everything below it works with the tables in
 import hashlib
 from typing import Any
 
-from app.db.tables import JobRow, LeadNoteRow, LeadRow, ScrapeRow, SearchRejectionRow, SearchRow
+from app.db.tables import (
+    JobRow,
+    LeadNoteRow,
+    LeadRow,
+    OutreachMessageRow,
+    ScrapeRow,
+    SearchRejectionRow,
+    SearchRow,
+)
 from app.models.job import Job
-from app.models.lead import Lead, LeadNote
+from app.models.lead import Lead, LeadNote, SentOutreach
 from app.models.rejection import RejectedCandidate
 from app.models.scrape import ScrapeRecord
 from app.models.search import Search
@@ -182,6 +190,7 @@ def to_lead(row: LeadRow) -> Lead:
             "saved": row.saved,
             "archived": row.archived,
             "notes": [to_note(note) for note in row.notes],
+            "outreach": [to_outreach(message) for message in row.outreach],
             "created_at": row.created_at,
             "updated_at": row.updated_at,
             "merged_urls": row.merged_urls,
@@ -211,6 +220,33 @@ def to_note(row: LeadNoteRow) -> dict[str, Any]:
         "body": row.body,
         "author": row.author,
         "created_at": row.created_at,
+    }
+
+
+def outreach_row(lead_id: str, message: SentOutreach) -> OutreachMessageRow:
+    return OutreachMessageRow(
+        id=message.id,
+        lead_id=lead_id,
+        channel=message.channel.value,
+        tone=message.tone.value,
+        language=message.language,
+        subject=message.subject,
+        body=message.body,
+        recipient=message.recipient,
+        sent_at=message.sent_at,
+    )
+
+
+def to_outreach(row: OutreachMessageRow) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "channel": row.channel,
+        "tone": row.tone,
+        "language": row.language,
+        "subject": row.subject,
+        "body": row.body,
+        "recipient": row.recipient,
+        "sent_at": row.sent_at,
     }
 
 

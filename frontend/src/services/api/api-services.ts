@@ -13,7 +13,8 @@ import type {
   LeadFilters,
   LeadService,
   OutreachMessage,
-  OutreachRequest,
+  OutreachDraftRequest,
+  SentOutreachInput,
   Paginated,
   Platform,
   RejectedList,
@@ -104,11 +105,15 @@ export class ApiLeadService implements LeadService {
     return request<Lead>(`/leads/${id}/notes`, { method: "POST", body: { body } });
   }
 
-  generateOutreach(id: string, requestBody: OutreachRequest) {
+  generateOutreach(id: string, requestBody: OutreachDraftRequest) {
     return request<OutreachMessage>(`/leads/${id}/outreach`, {
       method: "POST",
       body: requestBody,
     });
+  }
+
+  recordSentOutreach(id: string, input: SentOutreachInput) {
+    return request<Lead>(`/leads/${id}/outreach/sent`, { method: "POST", body: input });
   }
 
   facets() {

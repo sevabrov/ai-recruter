@@ -398,6 +398,8 @@
     "discoveredAt": "discovered {when}",
     "notes": "Notes",
     "notesHint": "Private to your workspace",
+    "outreach": "Messages sent",
+    "outreachHint": "{count, plural, =0 {Nothing sent yet} one {# message} other {# messages}}",
     "aiMatchScore": "AI match score",
     "howScoreBuilt": "How the score was built",
     "overview": "Overview",
@@ -441,6 +443,7 @@
     "language": "Language",
     "channels": {
       "instagram_dm": "Instagram DM",
+      "facebook_dm": "Facebook Messenger",
       "linkedin_dm": "LinkedIn message",
       "email": "Email"
     },
@@ -452,7 +455,47 @@
     "noDraft": "No draft yet. Pick a channel and generate one.",
     "copied": "Copied to clipboard",
     "copyFailed": "Copy failed",
-    "copyFailedBody": "Select the text and copy manually."
+    "copyFailedBody": "Select the text and copy manually.",
+    "copyText": "Copy text",
+    "send": {
+      "instagram_dm": "Copy & open Instagram",
+      "facebook_dm": "Copy & open Messenger",
+      "linkedin_dm": "Copy & open LinkedIn",
+      "email": "Open in email",
+      "profile": "Copy & open profile"
+    },
+    "pasteHint": "Paste it into the chat (Ctrl+V or Cmd+V) and press Send.",
+    "notYet": "Not yet",
+    "yesSent": "Yes, I sent it",
+    "recording": "Saving…",
+    "recorded": "Marked as contacted",
+    "recordedBody": "The message is saved in this lead's history.",
+    "recordFailed": "Could not save that it was sent",
+    "alreadySent": "Already written to {when} via {channel} - {count, plural, one {# message} other {# messages}} so far.",
+    "confirmTitle": "Did the message to {address} go out?",
+    "confirmBody": "Confirm and the lead becomes Contacted, with the text saved to its history.",
+    "openAgain": "Open the chat again",
+    "linkedinForm": {
+      "message": "Message (if connected)",
+      "invite": "Connection request note"
+    },
+    "subject": "Subject",
+    "message": "Message",
+    "to": "To:",
+    "noRecipient": "No {channel} profile on this lead",
+    "hint": {
+      "instagram": "Opens a chat with them in your Instagram. From someone they don't follow, it lands in their message requests.",
+      "facebook": "Opens Messenger with them. From someone who isn't a friend, it lands in their message requests.",
+      "profile": "Opens their profile - press Message there, paste and send.",
+      "linkedin": "Opens their profile. If you are connected, press Message and paste.",
+      "linkedinInvite": "Opens their profile. Press Connect, then Add a note, and paste.",
+      "email": "Opens your email app with the subject and text filled in.",
+      "noRecipient": "The text is copied - send it wherever you reach them."
+    },
+    "tooLong": "Too long for this channel - shorten it to {limit} characters.",
+    "historyEmpty": "Nothing sent yet. Messages you send from \"Draft outreach\" appear here.",
+    "template": "Template",
+    "templateHint": "AI is unavailable right now - this draft is built from ready-made phrases. Read it over and add to it before sending."
   },
   "searches": {
     "eyebrow": "History",

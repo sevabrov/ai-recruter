@@ -7,6 +7,7 @@ from pydantic import Field
 from app.models.common import (
     LeadStatus,
     OutreachChannel,
+    OutreachLanguage,
     OutreachTone,
     Platform,
 )
@@ -67,6 +68,17 @@ class LeadNoteSchema(CamelModel):
     created_at: datetime
 
 
+class SentOutreachSchema(CamelModel):
+    id: str
+    channel: OutreachChannel
+    tone: OutreachTone
+    language: str
+    subject: str | None = None
+    body: str
+    recipient: str | None = None
+    sent_at: datetime
+
+
 class LeadOut(CamelModel):
     """
     `user_id` and the internal merge trail are deliberately absent: the browser
@@ -96,6 +108,7 @@ class LeadOut(CamelModel):
     saved: bool
     archived: bool
     notes: list[LeadNoteSchema]
+    outreach: list[SentOutreachSchema] = Field(default_factory=list)
 
     created_at: datetime
     updated_at: datetime | None = None
@@ -113,10 +126,27 @@ class AddNoteIn(CamelModel):
     body: str = Field(min_length=1, max_length=4000)
 
 
+class OutreachTextIn(CamelModel):
+    """The text the user has in the dialog now, edits included."""
+
+    subject: str | None = Field(default=None, max_length=300)
+    body: str = Field(min_length=1, max_length=8000)
+    invite_note: str | None = Field(default=None, max_length=1000)
+
+
 class OutreachIn(CamelModel):
     channel: OutreachChannel
     tone: OutreachTone
-    language: str = Field(min_length=2, max_length=40)
+    #: One of the interface's languages: the draft is written in it.
+    language: OutreachLanguage
+    #: Present on a language switch: translate this text instead of writing anew.
+    translate: OutreachTextIn | None = None
+
+
+class OutreachRecipientSchema(CamelModel):
+    address: str
+    profile_url: str | None = None
+    chat_url: str | None = None
 
 
 class OutreachOut(CamelModel):
@@ -127,7 +157,26 @@ class OutreachOut(CamelModel):
     language: str
     subject: str | None = None
     body: str
+    recipient: OutreachRecipientSchema | None = None
+    max_length: int | None = None
+    invite_note: str | None = None
+    invite_note_max_length: int | None = None
+    writer: str
     created_at: datetime
+
+
+class SentOutreachIn(CamelModel):
+    """
+    `POST /leads/:id/outreach/sent` — the message as the user actually sent it,
+    which may differ from the draft: they can edit it before pasting.
+    """
+
+    channel: OutreachChannel
+    tone: OutreachTone
+    language: str = Field(min_length=2, max_length=40)
+    subject: str | None = Field(default=None, max_length=300)
+    body: str = Field(min_length=1, max_length=8000)
+    recipient: str | None = Field(default=None, max_length=500)
 
 
 class LeadFacetsOut(CamelModel):

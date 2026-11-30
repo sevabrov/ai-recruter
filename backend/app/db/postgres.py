@@ -27,6 +27,7 @@ from app.db.mappers import (
     apply_scrape,
     apply_search,
     note_row,
+    outreach_row,
     rejection_row,
     scrape_key,
     to_job,
@@ -40,6 +41,7 @@ from app.db.tables import (
     JobRow,
     LeadNoteRow,
     LeadRow,
+    OutreachMessageRow,
     ScrapeRow,
     SearchRejectionRow,
     SearchRow,
@@ -53,7 +55,7 @@ from app.models.common import (
     SearchStatus,
 )
 from app.models.job import Job
-from app.models.lead import Lead, LeadNote
+from app.models.lead import Lead, LeadNote, SentOutreach
 from app.models.query import LeadPoint, LeadQuery, LeadStats, Page
 from app.models.rejection import RejectedCandidate, RejectionReason
 from app.models.scrape import USABLE_OUTCOMES, ScrapeOutcome, ScrapeRecord, SourceReliability
@@ -209,6 +211,13 @@ class PostgresRepository(Repository):
             session.add(note_row(lead_id, note))
             row.updated_at = note.created_at
 
+    async def add_outreach(self, lead_id: str, message: SentOutreach) -> None:
+        async with self._session() as session, session.begin():
+            row = await session.get(LeadRow, lead_id)
+            if row is None:
+                return
+            session.add(outreach_row(lead_id, message))
+
     async def lead_facets(self, user_id: str) -> tuple[list[str], list[Platform]]:
         async with self._session() as session:
             countries = list(
@@ -352,6 +361,7 @@ class PostgresRepository(Repository):
         """Leave the database empty. Used by the test suite."""
         async with self._session() as session, session.begin():
             await session.execute(delete(LeadNoteRow))
+            await session.execute(delete(OutreachMessageRow))
             await session.execute(delete(LeadRow))
             await session.execute(delete(JobRow))
             await session.execute(delete(SearchRow))

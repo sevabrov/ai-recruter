@@ -8,7 +8,8 @@ Lead endpoints (spec §57, §17).
     POST   /leads/:id/save     §57's explicit save…
     DELETE /leads/:id/save     …and unsave — both thin wrappers over PATCH
     POST   /leads/:id/notes
-    POST   /leads/:id/outreach draft a message
+    POST   /leads/:id/outreach        draft a message and say where it goes
+    POST   /leads/:id/outreach/sent   record that the user sent it → contacted
 
 `/leads/facets` is declared before `/leads/{lead_id}`; otherwise "facets" would
 be read as a lead id.
@@ -25,8 +26,10 @@ from app.schemas.lead import (
     LeadOut,
     OutreachIn,
     OutreachOut,
+    SentOutreachIn,
     UpdateLeadIn,
 )
+from app.services.leads.outreach_writer import DraftText
 
 router = APIRouter(prefix="/leads", tags=["leads"])
 
@@ -102,10 +105,40 @@ async def draft_outreach(
     user_id: UserDep,
 ) -> OutreachOut:
     lead = await container.leads.get(user_id, lead_id)
-    message = container.outreach.draft(
+    current = payload.translate
+    message = await container.outreach.draft(
         lead,
         channel=payload.channel,
         tone=payload.tone,
         language=payload.language,
+        translate=(
+            DraftText(body=current.body, subject=current.subject, invite_note=current.invite_note)
+            if current
+            else None
+        ),
     )
     return OutreachOut.model_validate(message)
+
+
+@router.post("/{lead_id}/outreach/sent", response_model=LeadOut, response_model_exclude_none=True)
+async def record_sent_outreach(
+    lead_id: str,
+    payload: SentOutreachIn,
+    container: ContainerDep,
+    user_id: UserDep,
+) -> LeadOut:
+    """
+    The message went out from the user's own account — the app cannot send it,
+    and cannot see it sent, so this is the user saying so.
+    """
+    lead = await container.leads.record_outreach(
+        user_id,
+        lead_id,
+        channel=payload.channel,
+        tone=payload.tone,
+        language=payload.language,
+        body=payload.body,
+        subject=payload.subject,
+        recipient=payload.recipient,
+    )
+    return LeadOut.model_validate(lead)

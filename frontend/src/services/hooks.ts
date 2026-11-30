@@ -18,7 +18,7 @@ import type {
   CreateSearchInput,
   Lead,
   LeadFilters,
-  OutreachRequest,
+  OutreachDraftRequest,
   Paginated,
   ParseBriefInput,
   RejectedList,
@@ -26,6 +26,7 @@ import type {
   Search,
   SearchCriteria,
   SearchSummary,
+  SentOutreachInput,
   UpdateLeadInput,
 } from "@/services/types";
 
@@ -216,7 +217,19 @@ export function useAddLeadNote() {
 
 export function useGenerateOutreach(leadId: string) {
   return useMutation({
-    mutationFn: (request: OutreachRequest) => services.leads.generateOutreach(leadId, request),
+    mutationFn: (request: OutreachDraftRequest) => services.leads.generateOutreach(leadId, request),
+  });
+}
+
+/** The user sent the message themselves; keep it and mark the lead contacted. */
+export function useRecordSentOutreach(leadId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: SentOutreachInput) => services.leads.recordSentOutreach(leadId, input),
+    onSuccess: (lead) => {
+      queryClient.setQueryData(queryKeys.lead(lead.id), lead);
+      invalidateLeadCollections(queryClient);
+    },
   });
 }
 

@@ -121,7 +121,8 @@ at the rows.
 | PATCH | `/leads/:id` | status / saved / archived |
 | POST · DELETE | `/leads/:id/save` | §57's explicit save and unsave |
 | POST | `/leads/:id/notes` | appended as its own row |
-| POST | `/leads/:id/outreach` | drafts a message (template until Phase 8) |
+| POST | `/leads/:id/outreach` | drafts a message in `uk`/`en`/`ru` (the model, templates without a key), or translates the current one, and says where it goes |
+| POST | `/leads/:id/outreach/sent` | records a message the user sent themselves; lead → contacted |
 | GET | `/dashboard` | tiles, recent searches, distributions |
 | GET | `/jobs`, `/jobs/:id` | operator view of background work; survives a restart |
 | GET | `/sources` | which platforms can actually be read, counted from the scrape cache |

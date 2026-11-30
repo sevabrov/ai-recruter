@@ -107,6 +107,7 @@ class LeadSort(StrEnum):
 
 class OutreachChannel(StrEnum):
     INSTAGRAM_DM = "instagram_dm"
+    FACEBOOK_DM = "facebook_dm"
     LINKEDIN_DM = "linkedin_dm"
     EMAIL = "email"
 
@@ -115,6 +116,17 @@ class OutreachTone(StrEnum):
     WARM = "warm"
     DIRECT = "direct"
     FORMAL = "formal"
+
+
+class OutreachLanguage(StrEnum):
+    """
+    The languages a draft can be written in: the interface's own three. A message
+    the user cannot read is a message they cannot check before sending it.
+    """
+
+    UK = "uk"
+    EN = "en"
+    RU = "ru"
 
 
 class GeoLocation(BaseModel):

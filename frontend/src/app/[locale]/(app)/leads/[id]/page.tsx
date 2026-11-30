@@ -15,6 +15,7 @@ import { useParams } from "next/navigation";
 import { Link } from "@/i18n/navigation";
 import { NotesPanel } from "@/components/leads/notes-panel";
 import { OutreachDialog } from "@/components/leads/outreach-dialog";
+import { OutreachHistory } from "@/components/leads/outreach-history";
 import { ScoreBreakdown } from "@/components/leads/score-breakdown";
 import { SignalEvidence } from "@/components/leads/signal-evidence";
 import { PageHeader } from "@/components/layout/page-header";
@@ -197,6 +198,14 @@ export default function LeadDetailPage() {
                 </li>
               ))}
             </ul>
+          </Card>
+
+          <Card>
+            <CardHeader
+              title={t("outreach")}
+              hint={t("outreachHint", { count: lead.outreach.length })}
+            />
+            <OutreachHistory messages={lead.outreach} />
           </Card>
 
           <Card>

@@ -36,7 +36,9 @@ from tests.workspace import insert_workspace, load_workspace
 
 #: Cleared between tests, `scrape_cache` included: a page read by one test must not
 #: be a cache hit in the next one.
-TABLES = "lead_notes, leads, search_rejections, jobs, searches, users, scrape_cache"
+TABLES = (
+    "lead_notes, outreach_messages, leads, search_rejections, jobs, searches, users, scrape_cache"
+)
 
 #: The wizard's "Fill example" scenario, in the shape the frontend posts.
 MIHI_SPAIN: dict[str, Any] = {

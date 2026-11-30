@@ -25,6 +25,7 @@ from app.models.lead import Lead
 from app.services.adapters import (
     ReaderResources,
     build_brief_parser,
+    build_outreach_writer,
     build_post_reader,
     build_profile_extractor,
     build_reader_resources,
@@ -127,7 +128,7 @@ def build_container(
         jobs=jobs,
         searches=searches,
         leads=leads,
-        outreach=OutreachService(),
+        outreach=OutreachService(build_outreach_writer(settings)),
         dashboard=DashboardService(searches, leads),
     )
 

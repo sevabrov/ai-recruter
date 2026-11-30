@@ -14,12 +14,13 @@ so both sides of the seam can speak it.
 from __future__ import annotations
 
 import hashlib
+import uuid
 from datetime import UTC, datetime
 
 from app.core.errors import NotFoundError
 from app.db.repository import Repository
-from app.models.common import LeadStatus, Platform
-from app.models.lead import Lead, LeadNote
+from app.models.common import LeadStatus, OutreachChannel, OutreachTone, Platform
+from app.models.lead import Lead, LeadNote, SentOutreach
 from app.models.query import LeadPoint, LeadQuery, LeadStats, Page
 
 
@@ -69,6 +70,40 @@ class LeadService:
         # Appended as its own row, so two notes written at once cannot overwrite
         # each other the way a whole-document rewrite could.
         await self.repo.add_note(lead_id, note)
+        return await self.get(user_id, lead_id)
+
+    async def record_outreach(
+        self,
+        user_id: str,
+        lead_id: str,
+        *,
+        channel: OutreachChannel,
+        tone: OutreachTone,
+        language: str,
+        body: str,
+        subject: str | None = None,
+        recipient: str | None = None,
+    ) -> Lead:
+        """
+        The user sent a message from their own account: keep it, and the lead
+        becomes *contacted* — whatever it was before, a message has now gone out.
+        """
+        lead = await self.get(user_id, lead_id)
+        now = datetime.now(UTC)
+        message = SentOutreach(
+            id=f"out_{uuid.uuid4().hex[:12]}",
+            channel=channel,
+            tone=tone,
+            language=language,
+            subject=(subject or "").strip() or None,
+            body=body.strip(),
+            recipient=recipient,
+            sent_at=now,
+        )
+        await self.repo.add_outreach(lead_id, message)
+        await self.repo.save_lead(
+            lead.model_copy(update={"status": LeadStatus.CONTACTED, "updated_at": now})
+        )
         return await self.get(user_id, lead_id)
 
     async def facets(self, user_id: str) -> tuple[list[str], list[Platform]]:

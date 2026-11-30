@@ -68,6 +68,27 @@ class LeadNote(BaseModel):
     created_at: datetime
 
 
+class SentOutreach(BaseModel):
+    """
+    A message the user says they sent (spec §1, item 11).
+
+    Sending happens in the user's own Instagram, Facebook or LinkedIn, so the app
+    cannot see it go out: this is the user's record of it, written when they
+    confirm. It keeps the words as sent — edited, not as drafted — and where to,
+    so a second message to the same person can be seen coming.
+    """
+
+    id: str
+    channel: OutreachChannel
+    tone: OutreachTone
+    language: str
+    subject: str | None = None
+    body: str
+    #: Who it went to on that channel: a handle, a profile address or an email.
+    recipient: str | None = None
+    sent_at: datetime
+
+
 class Lead(BaseModel):
     id: str
     # Ownership lives on the entity but never leaves the API layer (spec §55).
@@ -94,6 +115,8 @@ class Lead(BaseModel):
     saved: bool = False
     archived: bool = False
     notes: list[LeadNote] = Field(default_factory=list)
+    #: Oldest first, like notes. Appended through the repository, never rewritten.
+    outreach: list[SentOutreach] = Field(default_factory=list)
 
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime | None = None
@@ -105,6 +128,22 @@ class Lead(BaseModel):
         return {signal.type for signal in self.signals if signal.detected}
 
 
+class OutreachRecipient(BaseModel):
+    """
+    Where a message on a channel goes, and how to get there in one click.
+
+    `chat_url` opens a conversation with the person in the user's own logged-in
+    browser (`ig.me/m/…`, `m.me/…`); when a channel has no such address — LinkedIn
+    without the member's internal id, a Facebook profile known only by number — it
+    is None and `profile_url` is where the user presses "Message" themselves.
+    """
+
+    #: The handle without "@", the LinkedIn slug, or the email address.
+    address: str
+    profile_url: str | None = None
+    chat_url: str | None = None
+
+
 class OutreachMessage(BaseModel):
     id: str
     lead_id: str
@@ -113,4 +152,14 @@ class OutreachMessage(BaseModel):
     language: str
     subject: str | None = None
     body: str
+    #: None when the lead has no profile or address on this channel.
+    recipient: OutreachRecipient | None = None
+    #: The longest message the channel takes; None for email.
+    max_length: int | None = None
+    #: LinkedIn only: the short note for a connection request, for when the person
+    #: is not a first-degree connection and a message cannot be sent at all.
+    invite_note: str | None = None
+    invite_note_max_length: int | None = None
+    #: Who wrote the words: "openai" or "template" — never dressed up as the other.
+    writer: str = "template"
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
