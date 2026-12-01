@@ -2,9 +2,10 @@
 
 import { AlertTriangle, ChevronRight, ShieldCheck } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { SOURCE_KINDS, WEB_SOURCES } from "@/lib/domain";
+import { isAvailableSource, SOURCE_KINDS, WEB_SOURCES } from "@/lib/domain";
 import { useVocabulary } from "@/lib/vocabulary";
 import type { SearchEstimate } from "@/services/types";
+import { Badge } from "@/components/ui/badge";
 import { CheckboxField, SwitchField } from "@/components/ui/controls";
 import { PlatformIcon } from "@/components/ui/misc";
 import { QueriesPanel } from "@/components/search/wizard/queries-panel";
@@ -34,7 +35,6 @@ export function AdvancedSettings({
       </summary>
 
       <div className="flex flex-col gap-7 border-t border-line px-4 py-5">
-        <Sources />
         <Requirements />
         <QueriesPanel
           own={criteria.customQueries ?? []}
@@ -43,26 +43,36 @@ export function AdvancedSettings({
           loading={estimateLoading}
           onChange={(customQueries) => patchCriteria({ customQueries })}
         />
+        <LaterSources />
       </div>
     </details>
   );
 }
 
-function Sources() {
+/**
+ * Where a search cannot look yet. Instagram, Facebook and LinkedIn are chosen on
+ * the review screen itself; everything else is listed here, switched off, so the
+ * client can see what is coming without being able to pick it.
+ */
+function LaterSources() {
   const t = useTranslations("wizard.sources");
   const review = useTranslations("wizard.review");
   const sources = useTranslations("domain.source");
-  const { criteria, toggleSource } = useWizardStore();
+  const later = SOURCE_KINDS.filter((source) => !isAvailableSource(source.id));
 
   return (
-    <section id="wizard-sources" className="flex flex-col gap-3">
-      <h3 className="text-sm font-semibold">{review("sourcesTitle")}</h3>
+    <section className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <h3 className="text-sm font-semibold">{review("otherSourcesTitle")}</h3>
+        <Badge>{review("availableLater")}</Badge>
+      </div>
       <div className="grid gap-x-6 sm:grid-cols-2">
-        {SOURCE_KINDS.map((source) => (
+        {later.map((source) => (
           <CheckboxField
             key={source.id}
-            checked={criteria.sources.includes(source.id)}
-            onCheckedChange={() => toggleSource(source.id)}
+            disabled
+            checked={false}
+            onCheckedChange={() => {}}
             label={
               <span className="flex items-center gap-2">
                 {source.platform ? (

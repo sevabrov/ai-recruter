@@ -429,6 +429,15 @@ export interface LeadNote {
   createdAt: string;
 }
 
+/** Another lead the same person became - in another search, usually. */
+export interface LeadSighting {
+  leadId: string;
+  searchId: string;
+  searchName: string;
+  foundAt: string;
+  score: number;
+}
+
 export interface Lead {
   id: string;
   searchId: string;
@@ -453,6 +462,10 @@ export interface Lead {
   outreach: SentOutreach[];
   createdAt: string;
   updatedAt?: string;
+  /** The person, shared by every lead they became across searches. */
+  personId?: string;
+  /** Their other leads, oldest first. */
+  seenIn?: LeadSighting[];
 }
 
 export type LeadSort = "score_desc" | "newest" | "name_asc";
@@ -470,6 +483,10 @@ export interface LeadFilters {
   hasSocial?: boolean;
   savedOnly?: boolean;
   includeArchived?: boolean;
+  /** One row per person rather than per lead (the Leads screen). */
+  people?: boolean;
+  /** Only people no earlier search had found (a search's results). */
+  onlyNew?: boolean;
   sort?: LeadSort;
   page?: number;
   pageSize?: number;

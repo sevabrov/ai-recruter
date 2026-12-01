@@ -20,10 +20,13 @@ const SCORE_THRESHOLDS = [0, 70, 85, 90];
 export function FiltersBar({
   scope,
   showStatus = true,
+  showOnlyNew = false,
   requirements,
 }: {
   scope: FilterScope;
   showStatus?: boolean;
+  /** One search's results: offer to hide the people earlier searches found. */
+  showOnlyNew?: boolean;
   /**
    * The search's requirements, when the list is one search's results. Across
    * searches each one has requirements of its own, so there is nothing common to
@@ -122,6 +125,14 @@ export function FiltersBar({
       >
         {t("hasSocial")}
       </ToggleChip>
+      {showOnlyNew ? (
+        <ToggleChip
+          active={Boolean(filters.onlyNew)}
+          onClick={() => patch(scope, { onlyNew: !filters.onlyNew })}
+        >
+          {t("onlyNew")}
+        </ToggleChip>
+      ) : null}
 
       <div className="ml-auto flex items-center gap-2">
         {active ? (

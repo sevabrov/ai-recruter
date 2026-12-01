@@ -246,6 +246,20 @@ export default function LeadDetailPage() {
                   {lead.searchName}
                 </Link>
               </Detail>
+              {lead.seenIn?.length ? (
+                <Detail label={t("alsoFoundIn")} className="col-span-2">
+                  <ul className="flex flex-col gap-1">
+                    {lead.seenIn.map((entry) => (
+                      <li key={entry.leadId}>
+                        <Link href={`/leads/${entry.leadId}`} className="text-accent hover:underline">
+                          {entry.searchName}
+                        </Link>
+                        <span className="text-fg-faint"> · {timeAgo(entry.foundAt)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </Detail>
+              ) : null}
             </CardBody>
           </Card>
 

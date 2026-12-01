@@ -5,6 +5,7 @@ from datetime import datetime
 from pydantic import Field, field_validator
 
 from app.models.common import (
+    AVAILABLE_SOURCES,
     SCORED_SIGNALS,
     GeoLocation,
     Platform,
@@ -60,7 +61,9 @@ class SearchCriteriaSchema(CamelModel):
     must_have: list[SignalType] = Field(default_factory=list)
     nice_to_have: list[SignalType] = Field(default_factory=list)
     signal_weights: dict[SignalType, int] = Field(default_factory=dict)
-    sources: list[SourceKind] = Field(default_factory=list)
+    #: Where to look. Only `AVAILABLE_SOURCES` (Instagram, Facebook, LinkedIn) are
+    #: accepted for now; see `only_available_sources`.
+    sources: list[SourceKind] = Field(default_factory=lambda: list(AVAILABLE_SOURCES))
     #: Queries the client wrote themselves. Run first and never dropped by the
     #: query cap; 380 characters is what the search provider accepts.
     custom_queries: list[str] = Field(default_factory=list, max_length=20)
@@ -92,6 +95,18 @@ class SearchCriteriaSchema(CamelModel):
         if any(len(query) > 380 for query in kept):
             raise ValueError("a query may be at most 380 characters")
         return kept
+
+    @field_validator("sources")
+    @classmethod
+    def only_available_sources(cls, sources: list[SourceKind]) -> list[SourceKind]:
+        """
+        The open web, Threads, company sites and blogs are "available later": a
+        client (an older draft, a re-run of an old search) that still names them
+        gets them dropped, not an error. Nothing left means all three, never the
+        whole web, which is what an empty list means further down.
+        """
+        kept = list(dict.fromkeys(source for source in sources if source in AVAILABLE_SOURCES))
+        return kept or list(AVAILABLE_SOURCES)
 
     @field_validator("signal_weights")
     @classmethod

@@ -33,6 +33,7 @@ from app.models.common import Platform, SourceKind
 from app.models.profile import ExtractedProfile
 from app.models.search import SearchCriteria
 from app.models.source import DiscoveredUrl, ProviderResult, UrlKind
+from app.schemas.search import SearchCriteriaSchema
 from app.services.extraction import personhood
 from app.services.scraping.snippet_extractor import SnippetProfileExtractor
 from app.services.search.query_generator import TemplateQueryGenerator
@@ -85,6 +86,38 @@ def test_asking_for_the_open_web_brings_the_open_web_queries_back():
     )
 
     assert any("site:" not in plan.query for plan in plans)
+
+
+def test_a_client_can_only_ask_for_instagram_facebook_and_linkedin():
+    """
+    The other sources are "available later": whatever a request still names them
+    for - an old draft, a re-run of an old search - they never reach a query.
+    """
+    asked = SearchCriteriaSchema.model_validate(
+        {
+            "sources": [
+                SourceKind.THREADS_PUBLIC.value,
+                SourceKind.LINKEDIN_PUBLIC.value,
+                SourceKind.PUBLIC_WEB.value,
+                SourceKind.COMPANY_WEBSITES.value,
+                SourceKind.BLOGS.value,
+            ]
+        }
+    )
+    assert asked.sources == [SourceKind.LINKEDIN_PUBLIC]
+
+    plans = TemplateQueryGenerator().generate(
+        criteria(sources=asked.sources, custom_queries=["джерелія"]), limit=24
+    )
+    assert plans
+    for plan in plans:
+        assert plan.query.startswith("site:linkedin.com/in"), plan.query
+
+
+def test_nothing_available_asked_for_means_all_three_not_the_whole_web():
+    for sources in ([], [SourceKind.BLOGS.value], [SourceKind.PUBLIC_WEB.value]):
+        assert set(SearchCriteriaSchema.model_validate({"sources": sources}).sources) == set(SOCIAL)
+    assert set(SearchCriteriaSchema().sources) == set(SOCIAL)
 
 
 def test_no_hashtag_queries_are_generated():

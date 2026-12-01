@@ -164,6 +164,11 @@ def apply_lead(row: LeadRow, lead: Lead) -> LeadRow:
     row.created_at = lead.created_at
     row.updated_at = lead.updated_at
     row.merged_urls = list(lead.merged_urls)
+    # A lead built by a search has no person yet: the store links it on save, and
+    # a copy without keys must not erase the ones already stored.
+    if lead.person_id:
+        row.person_id = lead.person_id
+    row.profile_keys = list(lead.identity_keys) or list(row.profile_keys or [])
     return row
 
 
@@ -194,6 +199,8 @@ def to_lead(row: LeadRow) -> Lead:
             "created_at": row.created_at,
             "updated_at": row.updated_at,
             "merged_urls": row.merged_urls,
+            "person_id": row.person_id or row.id,
+            "identity_keys": row.profile_keys or [],
         }
     )
 

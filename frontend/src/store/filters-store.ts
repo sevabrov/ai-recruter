@@ -20,6 +20,7 @@ const DEFAULTS: LeadFilters = {
   statuses: [],
   hasEmail: false,
   hasSocial: false,
+  onlyNew: false,
   sort: "score_desc",
 };
 
@@ -70,6 +71,7 @@ export function activeFilterCount(filters: LeadFilters) {
   count += filters.statuses?.length ?? 0;
   if (filters.hasEmail) count++;
   if (filters.hasSocial) count++;
+  if (filters.onlyNew) count++;
   return count;
 }
 

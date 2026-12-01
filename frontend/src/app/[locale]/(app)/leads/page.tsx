@@ -22,15 +22,17 @@ export default function LeadsPage() {
   const filters = useFiltersStore((state) => state.scopes.leads);
   const clear = useFiltersStore((state) => state.clear);
 
+  // One row per person: a profile five searches found is one person, not five.
   const scopedFilters = {
     ...filters,
+    people: true,
     savedOnly: view === "saved" ? true : undefined,
     includeArchived: view === "archived" ? true : undefined,
   };
 
   const { data: page, isPending } = useLeads(scopedFilters);
-  const { data: allPage } = useLeads({ pageSize: 500 });
-  const { data: savedPage } = useLeads({ savedOnly: true, pageSize: 500 });
+  const { data: allPage } = useLeads({ people: true, pageSize: 500 });
+  const { data: savedPage } = useLeads({ people: true, savedOnly: true, pageSize: 500 });
 
   const leads =
     view === "archived"
@@ -58,7 +60,7 @@ export default function LeadsPage() {
           <TabPanel value={view} forceMount>
             <Card>
               {leads.length || isPending ? (
-                <LeadsTable leads={leads} isPending={isPending} />
+                <LeadsTable leads={leads} isPending={isPending} people />
               ) : view === "saved" ? (
                 <EmptyState
                   icon={<Bookmark className="size-4" />}

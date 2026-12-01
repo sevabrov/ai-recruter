@@ -15,6 +15,7 @@ export function CheckboxField({
   hint,
   className,
   indeterminate,
+  disabled,
 }: {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
@@ -22,16 +23,21 @@ export function CheckboxField({
   hint?: ReactNode;
   className?: string;
   indeterminate?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <label
+      aria-disabled={disabled || undefined}
       className={cn(
-        "group flex cursor-pointer items-start gap-3 rounded-ctl border border-transparent px-2 py-1.5",
-        "transition-colors hover:bg-surface-2",
+        "group flex items-start gap-3 rounded-ctl border border-transparent px-2 py-1.5",
+        disabled
+          ? "cursor-not-allowed opacity-55"
+          : "cursor-pointer transition-colors hover:bg-surface-2",
         className,
       )}
     >
       <Checkbox.Root
+        disabled={disabled}
         checked={indeterminate ? "indeterminate" : checked}
         onCheckedChange={(value) => onCheckedChange(value === true)}
         className={cn(

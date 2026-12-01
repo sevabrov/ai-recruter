@@ -117,15 +117,20 @@ def test_one_reason_can_be_asked_for_on_its_own(client):
 def test_a_platform_that_was_not_asked_for_is_refused_by_name(client):
     """
     The source list is a restriction, and the addresses it excludes are exactly the
-    ones a client may want back — by adding the platform, not by guessing.
+    ones a client may want back — by adding the platform, not by guessing. The
+    client's own queries aimed at the other platforms are what bring them in.
     """
-    search_id = start_search(client, sources=[SourceKind.BLOGS.value])
+    search_id = start_search(
+        client,
+        sources=[SourceKind.INSTAGRAM_PUBLIC.value],
+        customQueries=["site:linkedin.com/in MIHI", "site:facebook.com MIHI"],
+    )
     wait_for(client, search_id)
     payload = rejected(client, search_id, reason=RejectionReason.OFF_SOURCE.value)
 
     assert payload["byReason"].get("off_source", 0) > 0
     for entry in payload["items"]:
-        assert entry["platform"] != Platform.BLOG.value
+        assert entry["platform"] != Platform.INSTAGRAM.value
         assert entry["read"] is False, "nothing outside the sources is ever paid for"
         assert entry["platform"] in entry["detail"], "the refusal names the platform"
 

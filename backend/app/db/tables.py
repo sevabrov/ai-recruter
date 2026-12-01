@@ -112,6 +112,7 @@ class LeadRow(Base):
         # Array containment/overlap is only cheap with GIN behind it.
         Index("ix_leads_platform_kinds", "platform_kinds", postgresql_using="gin"),
         Index("ix_leads_detected_signals", "detected_signals", postgresql_using="gin"),
+        Index("ix_leads_profile_keys", "profile_keys", postgresql_using="gin"),
     )
 
     id: Mapped[str] = mapped_column(String(160), primary_key=True)
@@ -166,6 +167,15 @@ class LeadRow(Base):
 
     #: Canonical URLs this person was merged from (spec §45).
     merged_urls: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+
+    #: The person this lead is, across searches: the id of the person's first lead.
+    #: Null only for a lead saved before people were linked, which is its own person.
+    person_id: Mapped[str | None] = mapped_column(String(160), index=True)
+    #: Identity keys (`url:…`, `handle:…`, `email:…`, `site:…`) a new lead is matched
+    #: on: sharing any one of them makes two leads the same person.
+    profile_keys: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, default=list, server_default="{}"
+    )
 
     search: Mapped[SearchRow] = relationship(back_populates="leads")
     notes: Mapped[list["LeadNoteRow"]] = relationship(

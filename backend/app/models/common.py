@@ -43,6 +43,16 @@ class SourceKind(StrEnum):
     BLOGS = "blogs"
 
 
+#: The only sources a search may use for now: the three that return people. The
+#: others (open web, Threads, company sites, blogs) are shown as "available later"
+#: and are taken out of any criteria that name them — see `SearchCriteria.sources`.
+AVAILABLE_SOURCES: tuple[SourceKind, ...] = (
+    SourceKind.INSTAGRAM_PUBLIC,
+    SourceKind.FACEBOOK_PUBLIC,
+    SourceKind.LINKEDIN_PUBLIC,
+)
+
+
 class SignalType(StrEnum):
     MLM = "mlm"
     BEAUTY = "beauty"

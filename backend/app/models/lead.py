@@ -89,6 +89,19 @@ class SentOutreach(BaseModel):
     sent_at: datetime
 
 
+class LeadSighting(BaseModel):
+    """
+    Another time this person was found: the lead the same person became in a
+    search (usually another one). Read from the store, never written.
+    """
+
+    lead_id: str
+    search_id: str
+    search_name: str
+    found_at: datetime
+    score: int
+
+
 class Lead(BaseModel):
     id: str
     # Ownership lives on the entity but never leaves the API layer (spec §55).
@@ -123,6 +136,16 @@ class Lead(BaseModel):
 
     #: Canonical URLs this person was merged from (spec §45).
     merged_urls: list[str] = Field(default_factory=list)
+
+    #: The person behind this lead, shared by every lead the same person became in
+    #: any of the user's searches. Set by the store when the lead is saved: one
+    #: search's deduplication cannot see the others, the store can.
+    person_id: str | None = None
+    #: What identifies the person — profile addresses, handles, email, website —
+    #: as `deduplicator.merge_keys` writes them. The store links leads on these.
+    identity_keys: list[str] = Field(default_factory=list)
+    #: The other leads of the same person, oldest first. Filled on read only.
+    seen_in: list[LeadSighting] = Field(default_factory=list)
 
     def detected_signals(self) -> set[str]:
         return {signal.type for signal in self.signals if signal.detected}

@@ -363,7 +363,11 @@
     "unsaveLead": "Прибрати {name} зі збережених",
     "confidence": "упевненість {percent}%",
     "requirementsMet": "Вимоги",
-    "metOf": "{met} з {total}"
+    "metOf": "{met} з {total}",
+    "foundBefore": "Уже знайдено раніше",
+    "foundBeforeHint": "Цю людину вже знаходили пошуки:",
+    "inSearches": "{count, plural, one {Знайдено в # пошуку} other {Знайдено в # пошуках}}",
+    "inSearchesHint": "Знайдено пошуками:"
   },
   "filters": {
     "searchPlaceholder": "Ім’я, компанія, місто…",
@@ -378,7 +382,8 @@
     "hasEmail": "Є email",
     "hasSocial": "Є соцмережі",
     "sortAria": "Сортування лідів",
-    "nothingToFilter": "Поки нема за чим фільтрувати"
+    "nothingToFilter": "Поки нема за чим фільтрувати",
+    "onlyNew": "Тільки нові"
   },
   "leadDetail": {
     "notFound": "Цього ліда не знайдено.",
@@ -415,7 +420,8 @@
     "toastSavedBody": "Шукайте в розділі Ліди → Збережені.",
     "toastUnsaved": "Прибрано зі збережених",
     "toastArchived": "Архівовано",
-    "toastRestored": "Повернуто"
+    "toastRestored": "Повернуто",
+    "alsoFoundIn": "Також знайдено в пошуках"
   },
   "notes": {
     "empty": "Нотаток ще немає.",
@@ -690,7 +696,7 @@
     },
     "issues": {
       "terms": "Додайте посаду, навичку чи бренд - те, як ці люди описують себе",
-      "sources": "Оберіть хоча б одне джерело в додаткових налаштуваннях"
+      "sources": "Виберіть хоча б одне джерело: Instagram, Facebook або LinkedIn"
     },
     "geography": {
       "noOutsideCountry": "Нікого за межами країни {country}",
@@ -791,8 +797,11 @@
       "fieldIndustry": "Галузь",
       "fieldBusiness": "Тип бізнесу",
       "advanced": "Додаткові налаштування",
-      "advancedHint": "джерела, строгість, ваги, запити",
+      "advancedHint": "строгість, запити, інші джерела",
       "sourcesTitle": "Де шукати",
+      "fieldSourcesHint": "Позначте платформи, на яких шукати людей. Можна вибрати одну, дві або всі три.",
+      "otherSourcesTitle": "Інші джерела",
+      "availableLater": "Будуть доступні пізніше",
       "strictnessTitle": "Строгість фільтрів",
       "warning": {
         "confirmed_location_social": "Обрано лише соцмережі й увімкнено «лише якщо підтверджено» для країни {country}. Профілі в соцмережах рідко вказують місце, а їхні сторінки часто не відкриваються, тож більшість кандидатів відсіється як непідтверджені.",

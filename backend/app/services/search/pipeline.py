@@ -64,7 +64,7 @@ from app.services.scraping.base import (
     fetch_from,
 )
 from app.services.scraping.snippet_extractor import SnippetProfileExtractor
-from app.services.search.deduplicator import deduplicate
+from app.services.search.deduplicator import deduplicate, merge_keys
 from app.services.search.eligibility import Refusal, admit, country_param, place_param
 from app.services.search.estimate import judging_budget_for, page_budget_for
 from app.services.search.markets import country_code, iso_code
@@ -1295,6 +1295,11 @@ class SearchPipeline:
         return merged
 
     async def _complete(self, search: Search, leads: list[Lead]) -> None:
+        # What the person is recognised by, so the store can tell whether another
+        # search already found them (and link the two leads as one person).
+        leads = [
+            lead.model_copy(update={"identity_keys": sorted(merge_keys(lead))}) for lead in leads
+        ]
         await self.repo.add_leads(leads)
         # The result is both lists. Storing only the leads left the client with a
         # count of refusals and no way to check a single one of them.

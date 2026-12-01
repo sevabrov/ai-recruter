@@ -30,6 +30,11 @@ class LeadQuery(BaseModel):
     has_social: bool = False
     saved_only: bool = False
     include_archived: bool = False
+    #: One row per person instead of one per lead: a person found by five searches
+    #: is five leads, and the Leads screen listed all five.
+    people: bool = False
+    #: Only leads whose person no earlier search had already found.
+    only_new: bool = False
     sort: LeadSort = LeadSort.SCORE_DESC
     page: int = 1
     page_size: int = 50

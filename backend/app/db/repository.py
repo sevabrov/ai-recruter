@@ -75,7 +75,18 @@ class Repository(Protocol):
 
     async def get_lead(self, lead_id: str) -> Lead | None: ...
 
-    async def add_leads(self, leads: list[Lead]) -> None: ...
+    async def add_leads(self, leads: list[Lead]) -> None:
+        """
+        Insert or replace, and link each lead to the person it is: every other
+        lead of the user sharing one of its `identity_keys` gets the same
+        `person_id`. A new lead of a known person takes over its status.
+        """
+
+    async def unlinked_leads(self, limit: int = 500) -> list[Lead]:
+        """Leads saved before people were linked (no `person_id`), oldest first."""
+
+    async def update_person(self, lead_id: str, values: dict[str, object]) -> None:
+        """Write these columns on every *other* lead of the same person."""
 
     async def save_lead(self, lead: Lead) -> None:
         """

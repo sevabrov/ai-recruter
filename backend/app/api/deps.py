@@ -141,6 +141,7 @@ async def open_container(
     if container.settings.run_migrations_on_startup:
         await upgrade_schema_async(container.settings.database_url)
     await container.repository.ensure_owner(container.settings.dev_user_id)
+    await container.leads.link_people()
     return container
 
 

@@ -67,14 +67,34 @@ export const PLATFORMS: Platform[] = [
  * came back empty in every measured run while still costing a search call.
  */
 export const SOURCE_KINDS: { id: SourceKind; platform?: Platform }[] = [
-  { id: "public_web" },
   { id: "instagram_public", platform: "instagram" },
-  { id: "linkedin_public", platform: "linkedin" },
   { id: "facebook_public", platform: "facebook" },
+  { id: "linkedin_public", platform: "linkedin" },
+  { id: "public_web" },
   { id: "threads_public", platform: "threads" },
   { id: "company_websites", platform: "website" },
   { id: "blogs", platform: "blog" },
 ];
+
+/**
+ * The only sources a search may use for now. The rest are shown disabled as
+ * "available later" and never reach a query: the backend drops them as well
+ * (`AVAILABLE_SOURCES` in `backend/app/models/common.py`).
+ */
+export const AVAILABLE_SOURCES: SourceKind[] = [
+  "instagram_public",
+  "facebook_public",
+  "linkedin_public",
+];
+
+export function isAvailableSource(source: SourceKind): boolean {
+  return AVAILABLE_SOURCES.includes(source);
+}
+
+/** A source list with everything not yet available taken out. */
+export function availableSources(sources: SourceKind[] = []): SourceKind[] {
+  return sources.filter(isAvailableSource);
+}
 
 /**
  * The `site:` operator that keeps a query on one platform, per source.

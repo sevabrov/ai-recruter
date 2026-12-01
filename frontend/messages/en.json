@@ -363,7 +363,11 @@
     "unsaveLead": "Unsave {name}",
     "confidence": "confidence {percent}%",
     "requirementsMet": "Requirements",
-    "metOf": "{met} of {total}"
+    "metOf": "{met} of {total}",
+    "foundBefore": "Found before",
+    "foundBeforeHint": "Earlier searches already found this person:",
+    "inSearches": "{count, plural, one {Found in # search} other {Found in # searches}}",
+    "inSearchesHint": "Found by searches:"
   },
   "filters": {
     "searchPlaceholder": "Search name, company, city…",
@@ -378,7 +382,8 @@
     "hasEmail": "Has email",
     "hasSocial": "Has social",
     "sortAria": "Sort leads",
-    "nothingToFilter": "Nothing to filter yet"
+    "nothingToFilter": "Nothing to filter yet",
+    "onlyNew": "New only"
   },
   "leadDetail": {
     "notFound": "This lead could not be found.",
@@ -415,7 +420,8 @@
     "toastSavedBody": "Find it under Leads → Saved.",
     "toastUnsaved": "Removed from saved",
     "toastArchived": "Archived",
-    "toastRestored": "Restored"
+    "toastRestored": "Restored",
+    "alsoFoundIn": "Also found in"
   },
   "notes": {
     "empty": "No notes yet.",
@@ -690,7 +696,7 @@
     },
     "issues": {
       "terms": "Add a job title, a skill or a brand - how these people describe themselves",
-      "sources": "Choose at least one source in the advanced settings"
+      "sources": "Pick at least one source: Instagram, Facebook or LinkedIn"
     },
     "geography": {
       "noOutsideCountry": "Nobody from outside {country}",
@@ -791,8 +797,11 @@
       "fieldIndustry": "Industry",
       "fieldBusiness": "Business type",
       "advanced": "Advanced settings",
-      "advancedHint": "sources, strictness, weights, queries",
+      "advancedHint": "strictness, queries, other sources",
       "sourcesTitle": "Where to look",
+      "fieldSourcesHint": "Tick the platforms to look for people on - one, two or all three.",
+      "otherSourcesTitle": "Other sources",
+      "availableLater": "Available later",
       "strictnessTitle": "Filter strictness",
       "warning": {
         "confirmed_location_social": "Only social sources are selected, and “confirmed only” is on for {country}. Social profiles rarely state a location and their pages often will not open, so most candidates will be dropped as unconfirmed.",

@@ -22,6 +22,7 @@ from app.db.repository import Repository
 from app.models.common import LeadStatus, OutreachChannel, OutreachTone, Platform
 from app.models.lead import Lead, LeadNote, SentOutreach
 from app.models.query import LeadPoint, LeadQuery, LeadStats, Page
+from app.services.search.deduplicator import merge_keys
 
 
 class LeadService:
@@ -57,7 +58,19 @@ class LeadService:
 
         updated = lead.model_copy(update=updates)
         await self.repo.save_lead(updated)
-        return updated
+        # Status, bookmark and archive are decisions about the person, not about
+        # one search's copy of them: the Leads screen shows the person once, and
+        # whichever of their leads it shows must say the same thing.
+        shared = {key: value for key, value in updates.items() if key != "updated_at"}
+        if shared:
+            await self.repo.update_person(
+                lead_id,
+                {
+                    key: value.value if isinstance(value, LeadStatus) else value
+                    for key, value in shared.items()
+                },
+            )
+        return await self.get(user_id, lead_id)
 
     async def add_note(self, user_id: str, lead_id: str, body: str, author: str = "You") -> Lead:
         lead = await self.get(user_id, lead_id)
@@ -104,7 +117,24 @@ class LeadService:
         await self.repo.save_lead(
             lead.model_copy(update={"status": LeadStatus.CONTACTED, "updated_at": now})
         )
+        await self.repo.update_person(lead_id, {"status": LeadStatus.CONTACTED.value})
         return await self.get(user_id, lead_id)
+
+    async def link_people(self, batch: int = 500) -> int:
+        """
+        Link the leads saved before people existed, oldest first, so the first
+        lead of a person names it. Runs on start; a no-op once everything is linked.
+        """
+        linked = 0
+        while leads := await self.repo.unlinked_leads(batch):
+            await self.repo.add_leads(
+                [
+                    lead.model_copy(update={"identity_keys": sorted(merge_keys(lead))})
+                    for lead in leads
+                ]
+            )
+            linked += len(leads)
+        return linked
 
     async def facets(self, user_id: str) -> tuple[list[str], list[Platform]]:
         """Filter options built from the data present, not a hardcoded list."""

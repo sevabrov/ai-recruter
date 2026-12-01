@@ -34,7 +34,7 @@ import httpx
 
 from app.core.errors import ProviderAuthError, ProviderError, ProviderUnavailableError
 from app.core.logging import get_logger
-from app.models.common import SignalType, SourceKind
+from app.models.common import AVAILABLE_SOURCES, SignalType, SourceKind
 from app.models.search import (
     MAX_FOCUS_COUNTRIES,
     REGIONS,
@@ -54,14 +54,9 @@ from app.services.search.markets import COUNTRY_NAMES
 
 log = get_logger(__name__)
 
-#: Where to look when the brief names no platform: the three that return people.
-#: The open web is left out on purpose — with no `site:` it is a third of the
-#: calls spent on directories and articles (see the query generator).
-DEFAULT_SOURCES: tuple[SourceKind, ...] = (
-    SourceKind.INSTAGRAM_PUBLIC,
-    SourceKind.FACEBOOK_PUBLIC,
-    SourceKind.LINKEDIN_PUBLIC,
-)
+#: Where to look when the brief names no platform: every source a search may use
+#: (Instagram, Facebook, LinkedIn). The rest are not offered yet.
+DEFAULT_SOURCES: tuple[SourceKind, ...] = AVAILABLE_SOURCES
 
 MAX_BRIEF = 4000
 
@@ -106,7 +101,7 @@ def build_criteria(raw: dict[str, Any], brief: str) -> SearchCriteria:
     industries = _pick(raw.get("industries"), INDUSTRIES)
     business = _pick(raw.get("business_types"), BUSINESS_TYPES)
 
-    kinds = {kind.value: kind for kind in SourceKind}
+    kinds = {kind.value: kind for kind in AVAILABLE_SOURCES}
     sources = _unique(kinds[s] for s in _strings(raw.get("sources")) if s in kinds)
 
     try:
@@ -476,7 +471,7 @@ profile cannot show (salary, availability, age).
 people most likely have public profiles: linkedin_public for professional and office \
 roles (IT, finance, engineering, management, HR, sales B2B); instagram_public and \
 facebook_public for beauty, network marketing, local services, creators; combine when \
-in doubt. Use public_web only if the text asks for websites, articles or companies.
+in doubt. Only these three platforms are available; never name any other source.
 - target_leads: how many leads/people are wanted, if a number is given; otherwise 0.
 - name: a short name for this search (max 6 words) in the language of the interface \
 locale given below."""
@@ -519,7 +514,7 @@ def response_schema() -> dict[str, Any]:
                 "additionalProperties": False,
             },
         },
-        "sources": strings([kind.value for kind in SourceKind]),
+        "sources": strings([kind.value for kind in AVAILABLE_SOURCES]),
         "target_leads": {"type": "integer"},
     }
     return {

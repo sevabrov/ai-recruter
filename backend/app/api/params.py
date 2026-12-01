@@ -29,6 +29,8 @@ def lead_filters(
     has_social: Annotated[bool, Query()] = False,
     saved: Annotated[bool, Query()] = False,
     include_archived: Annotated[bool, Query()] = False,
+    people: Annotated[bool, Query()] = False,
+    only_new: Annotated[bool, Query()] = False,
     sort: Annotated[LeadSort, Query()] = LeadSort.SCORE_DESC,
     page: Annotated[int, Query(ge=1)] = 1,
     # The Leads screen asks for the whole workspace in one go; the ceiling is
@@ -46,6 +48,8 @@ def lead_filters(
         has_social=has_social,
         saved_only=saved,
         include_archived=include_archived,
+        people=people,
+        only_new=only_new,
         sort=sort,
         page=page,
         page_size=page_size,

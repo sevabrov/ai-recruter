@@ -8,10 +8,12 @@ import {
   COUNTRIES,
   INDUSTRIES,
   effectiveRequirements,
+  isAvailableSource,
   isPresetSignal,
   LANGUAGES,
   MAX_REQUIREMENTS,
   REQUIREMENT_IMPORTANCE,
+  SOURCE_KINDS,
   vocabularyEntry,
   type VocabularyEntry,
 } from "@/lib/domain";
@@ -29,8 +31,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { ChipInput } from "@/components/ui/chip-input";
 import { MultiCombobox } from "@/components/ui/combobox";
+import { CheckboxField } from "@/components/ui/controls";
 import { Input } from "@/components/ui/field";
-import { Eyebrow } from "@/components/ui/misc";
+import { Eyebrow, PlatformIcon } from "@/components/ui/misc";
 import { AdvancedSettings } from "@/components/search/wizard/advanced-settings";
 
 /** What the wizard offers with one click. Any number can still be typed. */
@@ -147,11 +150,6 @@ function Gaps({ gaps }: { gaps: WizardGap[] }) {
   const t = useTranslations("wizard.review");
 
   const goTo = (gap: WizardGap) => {
-    // Sources live in the folded advanced section: open it first.
-    if (gap === "sources") {
-      const details = document.getElementById("wizard-advanced");
-      if (details instanceof HTMLDetailsElement) details.open = true;
-    }
     const field = document.getElementById(GAP_FIELD[gap]);
     field?.scrollIntoView({ behavior: "smooth", block: "center" });
     field?.querySelector<HTMLElement>("input, button, [role=combobox]")?.focus({ preventScroll: true });
@@ -271,6 +269,15 @@ function Understood({ gaps }: { gaps: WizardGap[] }) {
         </ReviewField>
       </div>
 
+      <ReviewField
+        id="wizard-sources"
+        label={t("sourcesTitle")}
+        hint={t("fieldSourcesHint")}
+        question={gaps.includes("sources") ? t("gap.sources.question") : undefined}
+      >
+        <SourcePicker />
+      </ReviewField>
+
       <ReviewField id="wizard-excluded" label={t("fieldExcluded")} hint={t("fieldExcludedHint")}>
         <ExcludedCountries />
       </ReviewField>
@@ -311,6 +318,35 @@ function Understood({ gaps }: { gaps: WizardGap[] }) {
 
       <Requirements />
     </section>
+  );
+}
+
+/**
+ * Where to look: Instagram, Facebook, LinkedIn - each one on or off. The other
+ * sources are not offered yet; they wait, switched off, in the advanced section.
+ */
+function SourcePicker() {
+  const platforms = useTranslations("domain.platform");
+  const { criteria, toggleSource } = useWizardStore();
+
+  return (
+    <div className="-ml-2 flex flex-wrap gap-x-2 gap-y-1">
+      {SOURCE_KINDS.filter((source) => isAvailableSource(source.id)).map((source) => (
+        <CheckboxField
+          key={source.id}
+          checked={criteria.sources.includes(source.id)}
+          onCheckedChange={() => toggleSource(source.id)}
+          label={
+            <span className="flex items-center gap-2">
+              {source.platform ? (
+                <PlatformIcon platform={source.platform} className="text-fg-faint" />
+              ) : null}
+              {source.platform ? platforms(source.platform) : null}
+            </span>
+          }
+        />
+      ))}
+    </div>
   );
 }
 

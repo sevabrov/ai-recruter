@@ -79,6 +79,16 @@ class SentOutreachSchema(CamelModel):
     sent_at: datetime
 
 
+class LeadSightingSchema(CamelModel):
+    """Another lead the same person became, in this or another search."""
+
+    lead_id: str
+    search_id: str
+    search_name: str
+    found_at: datetime
+    score: int
+
+
 class LeadOut(CamelModel):
     """
     `user_id` and the internal merge trail are deliberately absent: the browser
@@ -112,6 +122,11 @@ class LeadOut(CamelModel):
 
     created_at: datetime
     updated_at: datetime | None = None
+
+    #: The person, shared by every lead they became across searches.
+    person_id: str | None = None
+    #: Their other leads, oldest first: where else, and when, they were found.
+    seen_in: list[LeadSightingSchema] = Field(default_factory=list)
 
 
 class UpdateLeadIn(CamelModel):

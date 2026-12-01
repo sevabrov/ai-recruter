@@ -1,6 +1,6 @@
 "use client";
 
-import { Bookmark, Mail, Minus } from "lucide-react";
+import { Bookmark, History, Mail, Minus } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import { leadStatusMeta } from "@/lib/domain";
@@ -11,7 +11,7 @@ import { PlatformIcon, Skeleton } from "@/components/ui/misc";
 import { ScoreBar } from "@/components/ui/score";
 import { useUpdateLead } from "@/services/hooks";
 import { useVocabulary } from "@/lib/vocabulary";
-import type { Lead, Requirement } from "@/services/types";
+import type { Lead, LeadSighting, Requirement } from "@/services/types";
 
 /** How many of a search's requirements get a column of their own. */
 const REQUIREMENT_COLUMNS = 3;
@@ -21,10 +21,16 @@ export function LeadsTable({
   isPending,
   showStatus = true,
   requirements,
+  people = false,
 }: {
   leads: Lead[];
   isPending?: boolean;
   showStatus?: boolean;
+  /**
+   * Each row is a person (the Leads screen): say how many searches found them.
+   * Otherwise each row is one search's lead: say whether an earlier one had.
+   */
+  people?: boolean;
   /**
    * The search's requirements, when the list is one search's results: its
    * weightiest ones become columns. Across searches every lead was judged by
@@ -104,6 +110,7 @@ export function LeadsTable({
                         ) : null}
                       </span>
                       <span className="block truncate text-xs text-fg-muted">{lead.headline}</span>
+                      <SeenElsewhere lead={lead} people={people} />
                     </span>
                   </Link>
                 </td>
@@ -204,6 +211,56 @@ export function LeadsTable({
         </tbody>
       </table>
     </div>
+  );
+}
+
+/**
+ * The same person in other searches. On a search's results: "found before", if an
+ * earlier search had them - the client asked why they kept getting the same
+ * people. On the Leads screen: in how many searches the person turned up.
+ */
+function SeenElsewhere({ lead, people }: { lead: Lead; people: boolean }) {
+  const t = useTranslations("leadsTable");
+  const sightings = (lead.seenIn ?? []).filter((entry) => entry.searchId !== lead.searchId);
+  const shown: LeadSighting[] = people
+    ? sightings
+    : sightings.filter((entry) => entry.foundAt < lead.createdAt);
+  const searches = uniqueSearches(shown);
+  if (!searches.length) return null;
+
+  const label = people
+    ? t("inSearches", { count: searches.length + 1 })
+    : t("foundBefore");
+  const names = people
+    ? uniqueSearches([
+        ...shown,
+        { searchId: lead.searchId, searchName: lead.searchName } as LeadSighting,
+      ])
+    : searches;
+
+  return (
+    <Hint
+      label={
+        <span className="flex flex-col gap-0.5">
+          <span className="text-fg-faint">{people ? t("inSearchesHint") : t("foundBeforeHint")}</span>
+          {names.map((entry) => (
+            <span key={entry.searchId}>{entry.searchName}</span>
+          ))}
+        </span>
+      }
+    >
+      <span className="mt-0.5 inline-flex cursor-help items-center gap-1 text-2xs text-warn">
+        <History className="size-3" />
+        {label}
+      </span>
+    </Hint>
+  );
+}
+
+function uniqueSearches(sightings: LeadSighting[]): LeadSighting[] {
+  const seen = new Set<string>();
+  return sightings.filter((entry) =>
+    seen.has(entry.searchId) ? false : (seen.add(entry.searchId), true),
   );
 }
 

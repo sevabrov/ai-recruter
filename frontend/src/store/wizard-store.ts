@@ -14,11 +14,13 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import {
+  availableSources,
   balanceRequirements,
   DEFAULT_SIGNAL_WEIGHTS,
   DEFAULT_TARGET_LEADS,
   effectiveRequirements,
   emptyCriteria,
+  isAvailableSource,
   isPresetSignal,
   LANGUAGES,
   MAX_REQUIREMENTS,
@@ -114,6 +116,7 @@ export const useWizardStore = create<WizardState>()(
             ...emptyCriteria(),
             ...parsed.criteria,
             location: withoutCity(parsed.criteria.location),
+            sources: availableSources(parsed.criteria.sources),
             brief: state.brief,
             // Weights are not something a brief talks about; the defaults stand.
             signalWeights: { ...DEFAULT_SIGNAL_WEIGHTS },
@@ -142,9 +145,11 @@ export const useWizardStore = create<WizardState>()(
         }),
 
       toggleSource: (source) =>
-        set((state) => ({
-          criteria: { ...state.criteria, sources: toggle(state.criteria.sources, source) },
-        })),
+        set((state) =>
+          isAvailableSource(source)
+            ? { criteria: { ...state.criteria, sources: toggle(state.criteria.sources, source) } }
+            : {},
+        ),
 
       setRequirementImportance: (id, importance) =>
         set((state) => withRequirements(state.criteria, (list) =>
@@ -192,6 +197,9 @@ export const useWizardStore = create<WizardState>()(
             ...emptyCriteria(),
             ...criteria,
             location: withoutCity(criteria.location),
+            // An older search may have looked at Threads or the open web; it is
+            // re-run on the sources a search can use now.
+            sources: availableSources(criteria.sources),
             requirements: effectiveRequirements(criteria),
           },
         }),
@@ -212,6 +220,17 @@ export const useWizardStore = create<WizardState>()(
       // v2: the five-step draft shape is not this one.
       name: "air.wizard.draft.v2",
       storage: createJSONStorage(() => sessionStorage),
+      // A draft saved before some sources were taken out may still name them.
+      merge: (persisted, current) => {
+        const draft = (persisted ?? {}) as Partial<WizardState>;
+        return {
+          ...current,
+          ...draft,
+          ...(draft.criteria
+            ? { criteria: { ...draft.criteria, sources: availableSources(draft.criteria.sources) } }
+            : {}),
+        };
+      },
     },
   ),
 );

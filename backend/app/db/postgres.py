@@ -14,10 +14,15 @@ Two things are worth reading closely:
 * `patch_search` locks the row it is about to update, which closes the window
   where a cancel arriving mid-stage would be overwritten by the worker's next
   progress write.
+* `add_leads` links each lead to the person it is (`_link`): a search only merges
+  the leads it found itself, so the same profile found by five searches was five
+  unrelated rows. Linking happens here because only the store sees every search.
 """
 
-from sqlalchemy import Select, and_, delete, func, select
+from sqlalchemy import Select, and_, delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.core.logging import get_logger
 from app.db.engine import SessionFactory
@@ -51,11 +56,12 @@ from app.models.common import (
     HIGH_QUALITY_THRESHOLD,
     SOCIAL_PLATFORMS,
     LeadSort,
+    LeadStatus,
     Platform,
     SearchStatus,
 )
 from app.models.job import Job
-from app.models.lead import Lead, LeadNote, SentOutreach
+from app.models.lead import Lead, LeadNote, LeadSighting, SentOutreach
 from app.models.query import LeadPoint, LeadQuery, LeadStats, Page
 from app.models.rejection import RejectedCandidate, RejectionReason
 from app.models.scrape import USABLE_OUTCOMES, ScrapeOutcome, ScrapeRecord, SourceReliability
@@ -166,14 +172,29 @@ class PostgresRepository(Repository):
         offset = max(0, (query.page - 1) * query.page_size)
 
         async with self._session() as session:
-            total = await session.scalar(select(func.count()).select_from(LeadRow).where(*where))
+            if query.people:
+                # One row per person: of the leads that pass the filters, the one
+                # found last — it carries the newest reading of the profile.
+                picked = (
+                    select(LeadRow.id)
+                    .where(*where)
+                    .distinct(_person(LeadRow))
+                    .order_by(_person(LeadRow), LeadRow.created_at.desc(), LeadRow.id.desc())
+                    .subquery()
+                )
+                total = await session.scalar(select(func.count()).select_from(picked))
+                stmt = select(LeadRow).where(LeadRow.id.in_(select(picked.c.id)))
+            else:
+                total = await session.scalar(
+                    select(func.count()).select_from(LeadRow).where(*where)
+                )
+                stmt = select(LeadRow).where(*where)
             rows = await session.scalars(
-                _ordered(select(LeadRow).where(*where), query.sort)
-                .limit(query.page_size)
-                .offset(offset)
+                _ordered(stmt, query.sort).limit(query.page_size).offset(offset)
             )
+            leads = [to_lead(row) for row in rows]
             return Page(
-                items=[to_lead(row) for row in rows],
+                items=await _with_sightings(session, user_id, leads),
                 total=total or 0,
                 page=query.page,
                 page_size=query.page_size,
@@ -182,7 +203,10 @@ class PostgresRepository(Repository):
     async def get_lead(self, lead_id: str) -> Lead | None:
         async with self._session() as session:
             row = await session.get(LeadRow, lead_id)
-            return to_lead(row) if row else None
+            if row is None:
+                return None
+            [lead] = await _with_sightings(session, row.user_id, [to_lead(row)])
+            return lead
 
     async def add_leads(self, leads: list[Lead]) -> None:
         if not leads:
@@ -190,10 +214,41 @@ class PostgresRepository(Repository):
         async with self._session() as session, session.begin():
             for lead in leads:
                 row = await session.get(LeadRow, lead.id)
+                fresh = row is None
                 if row is None:
                     row = LeadRow()
                     session.add(row)
                 apply_lead(row, lead)
+                await session.flush()
+                await _link(session, row, carry_over=fresh)
+
+    async def unlinked_leads(self, limit: int = 500) -> list[Lead]:
+        async with self._session() as session:
+            rows = await session.scalars(
+                select(LeadRow)
+                .where(LeadRow.person_id.is_(None))
+                .order_by(LeadRow.created_at, LeadRow.id)
+                .limit(limit)
+            )
+            return [to_lead(row) for row in rows]
+
+    async def update_person(self, lead_id: str, values: dict[str, object]) -> None:
+        if not values:
+            return
+        async with self._session() as session, session.begin():
+            row = await session.get(LeadRow, lead_id)
+            if row is None:
+                return
+            await session.execute(
+                update(LeadRow)
+                .where(
+                    LeadRow.user_id == row.user_id,
+                    _person(LeadRow) == (row.person_id or row.id),
+                    LeadRow.id != row.id,
+                )
+                .values(**values)
+                .execution_options(synchronize_session=False)
+            )
 
     async def save_lead(self, lead: Lead) -> None:
         async with self._session() as session, session.begin():
@@ -368,6 +423,119 @@ class PostgresRepository(Repository):
             await session.execute(delete(ScrapeRow))
 
 
+# --------------------------------------------------------------------- people
+def _person(table):
+    """The person a lead row is: its `person_id`, or itself before it was linked."""
+    return func.coalesce(table.person_id, table.id)
+
+
+async def _link(session: AsyncSession, row: LeadRow, *, carry_over: bool) -> None:
+    """
+    Make `row` the same person as every other lead of this user that shares an
+    identity key with it.
+
+    The person is named after its earliest lead. A lead that matches two people
+    (an Instagram profile seen in one search, the Facebook page in another, and
+    now a lead carrying both) joins them into one. A lead new to the store also
+    takes over what the user already decided about the person — a status other
+    than *new*, a bookmark — so "contacted" does not turn back into "new" because
+    another search found her again.
+    """
+    keys = list(row.profile_keys or [])
+    matches = []
+    if keys:
+        person = _person(LeadRow)
+        first = func.min(LeadRow.created_at)
+        matches = (
+            await session.execute(
+                select(person.label("person"), first.label("first"))
+                .where(
+                    LeadRow.user_id == row.user_id,
+                    LeadRow.id != row.id,
+                    LeadRow.profile_keys.overlap(keys),
+                )
+                .group_by(person)
+                .order_by(first, person)
+            )
+        ).all()
+
+    if not matches:
+        row.person_id = row.person_id or row.id
+        return
+
+    target = matches[0].person
+    others = {match.person for match in matches[1:]}
+    if row.person_id and row.person_id != target:
+        others.add(row.person_id)
+    row.person_id = target
+    if others:
+        await session.execute(
+            update(LeadRow)
+            .where(LeadRow.user_id == row.user_id, _person(LeadRow).in_(others))
+            .values(person_id=target)
+            .execution_options(synchronize_session=False)
+        )
+
+    if carry_over:
+        latest = await session.scalar(
+            select(LeadRow)
+            .where(
+                LeadRow.user_id == row.user_id,
+                _person(LeadRow) == target,
+                LeadRow.id != row.id,
+            )
+            .order_by(func.coalesce(LeadRow.updated_at, LeadRow.created_at).desc())
+            .limit(1)
+        )
+        if latest is not None:
+            if latest.status != LeadStatus.NEW.value:
+                row.status = latest.status
+            row.saved = row.saved or latest.saved
+
+
+async def _with_sightings(session: AsyncSession, user_id: str, leads: list[Lead]) -> list[Lead]:
+    """Each lead with the other leads its person became, oldest first."""
+    people = {lead.person_id or lead.id for lead in leads}
+    if not people:
+        return leads
+    person = _person(LeadRow)
+    rows = (
+        await session.execute(
+            select(
+                LeadRow.id,
+                person.label("person"),
+                LeadRow.search_id,
+                LeadRow.search_name,
+                LeadRow.created_at,
+                LeadRow.score,
+            )
+            .where(LeadRow.user_id == user_id, person.in_(people))
+            .order_by(LeadRow.created_at, LeadRow.id)
+        )
+    ).all()
+    by_person: dict[str, list] = {}
+    for entry in rows:
+        by_person.setdefault(entry.person, []).append(entry)
+    return [
+        lead.model_copy(
+            update={
+                "seen_in": [
+                    LeadSighting(
+                        lead_id=entry.id,
+                        search_id=entry.search_id,
+                        search_name=entry.search_name,
+                        found_at=entry.created_at,
+                        score=entry.score,
+                    )
+                    for entry in by_person.get(lead.person_id or lead.id, [])
+                    if entry.id != lead.id
+                ]
+            }
+        )
+        for lead in leads
+    ]
+
+
 # ------------------------------------------------------------------ predicates
 def _conditions(user_id: str, query: LeadQuery) -> list:
     where = [LeadRow.user_id == user_id]
@@ -394,6 +562,17 @@ def _conditions(user_id: str, query: LeadQuery) -> list:
         where.append(and_(LeadRow.email.is_not(None), LeadRow.email != ""))
     if query.has_social:
         where.append(LeadRow.platform_kinds.overlap([p.value for p in SOCIAL_PLATFORMS]))
+    if query.only_new:
+        # Not found before: no lead of the same person, from another search, is older.
+        earlier = aliased(LeadRow)
+        where.append(
+            ~exists().where(
+                earlier.user_id == LeadRow.user_id,
+                _person(earlier) == _person(LeadRow),
+                earlier.search_id != LeadRow.search_id,
+                earlier.created_at < LeadRow.created_at,
+            )
+        )
 
     needle = (query.query or "").strip()
     if needle:

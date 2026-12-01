@@ -128,7 +128,12 @@ export default function SearchResultsPage() {
             {t("tabFilteredOut", { count: rejected?.total ?? 0 })}
           </Tab>
         </div>
-        {tab === "selected" ? <FiltersBar scope="results" showStatus={false} requirements={requirements} /> : null}
+        {tab === "selected" ? <FiltersBar
+            scope="results"
+            showStatus={false}
+            showOnlyNew
+            requirements={requirements}
+          /> : null}
       </div>
 
       {tab === "selected" ? (

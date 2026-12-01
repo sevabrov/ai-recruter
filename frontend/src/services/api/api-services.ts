@@ -45,6 +45,8 @@ function leadQuery(filters: LeadFilters = {}) {
     has_social: filters.hasSocial,
     saved: filters.savedOnly,
     include_archived: filters.includeArchived,
+    people: filters.people,
+    only_new: filters.onlyNew,
     sort: filters.sort,
     page: filters.page,
     page_size: filters.pageSize,
