@@ -20,6 +20,7 @@ from app.db.tables import (
     LeadNoteRow,
     LeadRow,
     OutreachMessageRow,
+    OutreachTemplateRow,
     ScrapeRow,
     SearchRejectionRow,
     SearchRow,
@@ -29,6 +30,7 @@ from app.models.lead import Lead, LeadNote, SentOutreach
 from app.models.rejection import RejectedCandidate
 from app.models.scrape import ScrapeRecord
 from app.models.search import Search
+from app.models.template import OutreachTemplate
 
 
 # ------------------------------------------------------------------- searches
@@ -240,6 +242,7 @@ def outreach_row(lead_id: str, message: SentOutreach) -> OutreachMessageRow:
         subject=message.subject,
         body=message.body,
         recipient=message.recipient,
+        template_id=message.template_id,
         sent_at=message.sent_at,
     )
 
@@ -253,8 +256,36 @@ def to_outreach(row: OutreachMessageRow) -> dict[str, Any]:
         "subject": row.subject,
         "body": row.body,
         "recipient": row.recipient,
+        "template_id": row.template_id,
         "sent_at": row.sent_at,
     }
+
+
+# ------------------------------------------------------------------ templates
+def apply_template(row: OutreachTemplateRow, template: OutreachTemplate) -> None:
+    row.id = template.id
+    row.name = template.name
+    row.language = template.language.value
+    row.subject = template.subject
+    row.body = template.body
+    row.invite_note = template.invite_note
+    row.is_default = template.is_default
+    row.created_at = template.created_at
+    row.updated_at = template.updated_at
+
+
+def to_template(row: OutreachTemplateRow) -> OutreachTemplate:
+    return OutreachTemplate(
+        id=row.id,
+        name=row.name,
+        language=row.language,
+        subject=row.subject,
+        body=row.body,
+        invite_note=row.invite_note,
+        is_default=row.is_default,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
 
 
 # ----------------------------------------------------------------------- jobs

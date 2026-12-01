@@ -31,6 +31,7 @@ from app.db.mappers import (
     apply_lead,
     apply_scrape,
     apply_search,
+    apply_template,
     note_row,
     outreach_row,
     rejection_row,
@@ -40,6 +41,7 @@ from app.db.mappers import (
     to_rejection,
     to_scrape,
     to_search,
+    to_template,
 )
 from app.db.repository import Repository
 from app.db.tables import (
@@ -47,6 +49,7 @@ from app.db.tables import (
     LeadNoteRow,
     LeadRow,
     OutreachMessageRow,
+    OutreachTemplateRow,
     ScrapeRow,
     SearchRejectionRow,
     SearchRow,
@@ -66,6 +69,7 @@ from app.models.query import LeadPoint, LeadQuery, LeadStats, Page
 from app.models.rejection import RejectedCandidate, RejectionReason
 from app.models.scrape import USABLE_OUTCOMES, ScrapeOutcome, ScrapeRecord, SourceReliability
 from app.models.search import Search
+from app.models.template import OutreachTemplate
 
 log = get_logger(__name__)
 
@@ -273,6 +277,44 @@ class PostgresRepository(Repository):
                 return
             session.add(outreach_row(lead_id, message))
 
+    # ------------------------------------------------------------ templates
+    async def list_templates(self) -> list[OutreachTemplate]:
+        async with self._session() as session:
+            rows = await session.scalars(
+                select(OutreachTemplateRow).order_by(
+                    OutreachTemplateRow.is_default.desc(),
+                    OutreachTemplateRow.updated_at.desc(),
+                    OutreachTemplateRow.id,
+                )
+            )
+            return [to_template(row) for row in rows]
+
+    async def get_template(self, template_id: str) -> OutreachTemplate | None:
+        async with self._session() as session:
+            row = await session.get(OutreachTemplateRow, template_id)
+            return to_template(row) if row else None
+
+    async def save_template(self, template: OutreachTemplate) -> None:
+        async with self._session() as session, session.begin():
+            if template.is_default:
+                await session.execute(
+                    update(OutreachTemplateRow)
+                    .where(OutreachTemplateRow.id != template.id)
+                    .values(is_default=False)
+                )
+            row = await session.get(OutreachTemplateRow, template.id)
+            if row is None:
+                row = OutreachTemplateRow()
+                session.add(row)
+            apply_template(row, template)
+
+    async def delete_template(self, template_id: str) -> bool:
+        async with self._session() as session, session.begin():
+            result = await session.execute(
+                delete(OutreachTemplateRow).where(OutreachTemplateRow.id == template_id)
+            )
+            return bool(result.rowcount)
+
     async def lead_facets(self, user_id: str) -> tuple[list[str], list[Platform]]:
         async with self._session() as session:
             countries = list(
@@ -417,6 +459,7 @@ class PostgresRepository(Repository):
         async with self._session() as session, session.begin():
             await session.execute(delete(LeadNoteRow))
             await session.execute(delete(OutreachMessageRow))
+            await session.execute(delete(OutreachTemplateRow))
             await session.execute(delete(LeadRow))
             await session.execute(delete(JobRow))
             await session.execute(delete(SearchRow))

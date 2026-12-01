@@ -27,10 +27,13 @@ import type {
   SearchCriteria,
   SearchSummary,
   SentOutreachInput,
+  TemplateInput,
+  TemplateText,
   UpdateLeadInput,
 } from "@/services/types";
 
 export const queryKeys = {
+  templates: ["outreach-templates"] as const,
   health: ["health"] as const,
   sources: ["sources"] as const,
   dashboard: ["dashboard"] as const,
@@ -230,6 +233,44 @@ export function useRecordSentOutreach(leadId: string) {
       queryClient.setQueryData(queryKeys.lead(lead.id), lead);
       invalidateLeadCollections(queryClient);
     },
+  });
+}
+
+/* ---------------------------------------------------------------- templates */
+
+export function useTemplates() {
+  return useQuery({ queryKey: queryKeys.templates, queryFn: () => services.templates.list() });
+}
+
+export function useCreateTemplate() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: TemplateInput) => services.templates.create(input),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.templates }),
+  });
+}
+
+export function useUpdateTemplate() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: Partial<TemplateInput> }) =>
+      services.templates.update(id, input),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.templates }),
+  });
+}
+
+export function useDeleteTemplate() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => services.templates.remove(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.templates }),
+  });
+}
+
+/** A message to this lead with their details made placeholders - not saved. */
+export function useTemplatize(leadId: string) {
+  return useMutation({
+    mutationFn: (text: TemplateText) => services.leads.templatize(leadId, text),
   });
 }
 

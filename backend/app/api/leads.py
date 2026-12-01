@@ -10,6 +10,7 @@ Lead endpoints (spec §57, §17).
     POST   /leads/:id/notes
     POST   /leads/:id/outreach        draft a message and say where it goes
     POST   /leads/:id/outreach/sent   record that the user sent it → contacted
+    POST   /leads/:id/outreach/template   turn a message to this lead into a template
 
 `/leads/facets` is declared before `/leads/{lead_id}`; otherwise "facets" would
 be read as a lead id.
@@ -29,6 +30,7 @@ from app.schemas.lead import (
     SentOutreachIn,
     UpdateLeadIn,
 )
+from app.schemas.template import TemplateTextOut, TemplatizeIn
 from app.services.leads.outreach_writer import DraftText
 
 router = APIRouter(prefix="/leads", tags=["leads"])
@@ -105,6 +107,7 @@ async def draft_outreach(
     user_id: UserDep,
 ) -> OutreachOut:
     lead = await container.leads.get(user_id, lead_id)
+    template = await container.templates.get(payload.template_id) if payload.template_id else None
     current = payload.translate
     message = await container.outreach.draft(
         lead,
@@ -116,8 +119,34 @@ async def draft_outreach(
             if current
             else None
         ),
+        template=template,
     )
     return OutreachOut.model_validate(message)
+
+
+@router.post("/{lead_id}/outreach/template", response_model=TemplateTextOut)
+async def templatize_outreach(
+    lead_id: str,
+    payload: TemplatizeIn,
+    container: ContainerDep,
+    user_id: UserDep,
+) -> TemplateTextOut:
+    """
+    The message the user has for this lead, with the lead's own details made
+    placeholders. Nothing is saved: the user checks it and saves it themselves.
+    """
+    lead = await container.leads.get(user_id, lead_id)
+    text = await container.outreach.templatize(
+        lead,
+        DraftText(body=payload.body, subject=payload.subject, invite_note=payload.invite_note),
+        language=payload.language,
+    )
+    return TemplateTextOut(
+        language=payload.language,
+        subject=text.subject,
+        body=text.body,
+        invite_note=text.invite_note,
+    )
 
 
 @router.post("/{lead_id}/outreach/sent", response_model=LeadOut, response_model_exclude_none=True)
@@ -140,5 +169,6 @@ async def record_sent_outreach(
         body=payload.body,
         subject=payload.subject,
         recipient=payload.recipient,
+        template_id=payload.template_id,
     )
     return LeadOut.model_validate(lead)

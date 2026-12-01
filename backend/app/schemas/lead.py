@@ -76,6 +76,7 @@ class SentOutreachSchema(CamelModel):
     subject: str | None = None
     body: str
     recipient: str | None = None
+    template_id: str | None = None
     sent_at: datetime
 
 
@@ -156,6 +157,8 @@ class OutreachIn(CamelModel):
     language: OutreachLanguage
     #: Present on a language switch: translate this text instead of writing anew.
     translate: OutreachTextIn | None = None
+    #: Fill in this team template instead of writing a message from scratch.
+    template_id: str | None = Field(default=None, max_length=64)
 
 
 class OutreachRecipientSchema(CamelModel):
@@ -177,6 +180,7 @@ class OutreachOut(CamelModel):
     invite_note: str | None = None
     invite_note_max_length: int | None = None
     writer: str
+    template_id: str | None = None
     created_at: datetime
 
 
@@ -192,6 +196,7 @@ class SentOutreachIn(CamelModel):
     subject: str | None = Field(default=None, max_length=300)
     body: str = Field(min_length=1, max_length=8000)
     recipient: str | None = Field(default=None, max_length=500)
+    template_id: str | None = Field(default=None, max_length=64)
 
 
 class LeadFacetsOut(CamelModel):

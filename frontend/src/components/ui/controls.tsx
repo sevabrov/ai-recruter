@@ -101,6 +101,7 @@ export function SelectField({
   placeholder,
   className,
   ariaLabel,
+  disabled,
 }: {
   value?: string;
   onValueChange: (value: string) => void;
@@ -108,16 +109,18 @@ export function SelectField({
   placeholder?: string;
   className?: string;
   ariaLabel?: string;
+  disabled?: boolean;
 }) {
   const t = useTranslations("common");
 
   return (
-    <Select.Root value={value} onValueChange={onValueChange}>
+    <Select.Root value={value} onValueChange={onValueChange} disabled={disabled}>
       <Select.Trigger
         aria-label={ariaLabel}
         className={cn(
           "inline-flex h-9 items-center justify-between gap-2 rounded-ctl border border-line bg-surface px-3 text-sm",
           "transition-colors hover:border-line-strong data-[placeholder]:text-fg-faint",
+          "disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:border-line",
           className,
         )}
       >

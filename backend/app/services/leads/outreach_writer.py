@@ -10,6 +10,11 @@ Two writers behind one protocol, chosen the way every other stage is chosen:
 * `TemplateOutreachWriter` — hand-written templates in the interface's three
   languages, for when there is no key or the model fails.
 
+Both also work with the team's own templates (`placeholders.py`): `fill` puts one
+person's facts into a template, and `templatize` turns a message written to one
+person back into a template for everybody. The model does it with the grammar
+right ("Привіт, Олено!", "у Львові"); the templates put the facts in as they are.
+
 One rule both keep: **a draft is in one language.** The lead's own words are
 evidence, and they are usually in another language than the one the user wants
 to write in; pasting them in as a quote is what made the old drafts read as three
@@ -35,6 +40,7 @@ from app.models.common import (
 )
 from app.models.lead import Lead
 from app.services.extraction.language import detect_codes
+from app.services.leads import placeholders
 
 log = get_logger(__name__)
 
@@ -72,6 +78,12 @@ class OutreachWriter(Protocol):
     async def write(self, request: DraftRequest) -> DraftText: ...
 
     async def translate(self, request: DraftRequest, text: DraftText) -> DraftText: ...
+
+    async def fill(self, request: DraftRequest, template: DraftText) -> DraftText:
+        """The team's template with this person's facts in it, its own words kept."""
+
+    async def templatize(self, request: DraftRequest, text: DraftText) -> DraftText:
+        """A message written to this person, with their facts made placeholders."""
 
 
 # --------------------------------------------------------------------- tidy
@@ -277,6 +289,41 @@ class TemplateOutreachWriter:
         # every language: the new draft carries the same facts as the old one.
         return self.compose(request)
 
+    async def fill(self, request: DraftRequest, template: DraftText) -> DraftText:
+        return self.fill_plainly(request, template)
+
+    async def templatize(self, request: DraftRequest, text: DraftText) -> DraftText:
+        facts = person_facts(request.lead)
+
+        def strip(value: str | None) -> str | None:
+            return placeholders.templatize(value, facts) or None
+
+        return DraftText(
+            body=strip(text.body) or "",
+            subject=strip(text.subject),
+            invite_note=strip(text.invite_note),
+        )
+
+    def fill_plainly(self, request: DraftRequest, template: DraftText) -> DraftText:
+        """The facts as they are; `{about}` is the sentence the built-in drafts use."""
+        values = self.values(request)
+        return DraftText(
+            body=placeholders.fill(template.body, values),
+            subject=placeholders.fill(template.subject, values) or None,
+            invite_note=placeholders.fill(template.invite_note, values) or None,
+        )
+
+    def values(self, request: DraftRequest) -> dict[str, str | None]:
+        lead, lang = request.lead, request.language
+        facts = person_facts(lead)
+        return {
+            "name": facts["first_name"],
+            "city": facts["city"],
+            "country": facts["country"],
+            "company": facts["company"],
+            "about": TEMPLATES[lang]["stood_out"].format(what=self._strengths(lead, lang)),
+        }
+
     def compose(self, request: DraftRequest) -> DraftText:
         lead, tone, lang = request.lead, request.tone, request.language
         words = TEMPLATES[lang]
@@ -413,6 +460,64 @@ adjective, nor a split form like "впевнений(-а)"; rephrase where neede
 {invite_limit} characters. An empty field stays empty.
 """
 
+FILL_PROMPT = """\
+You fill in a message template a recruiter's team wrote, for one person they \
+found online. The template is in {language}, and the message stays in {language}.
+
+The template has placeholders in curly braces:
+- {{name}}: the person's first name. Always put it in when first_name is a \
+person's name, in any language or alphabet: a Ukrainian or Russian name takes the \
+grammatical form the sentence needs (vocative in a greeting: "Олено", \
+"Кириле"); a name in another alphabet stays exactly as written ("Привіт, \
+Rachael!"). Only when first_name is plainly not a person's name (a brand, a \
+shop, a job title) leave it out and fix the punctuation around it ("Привіт, \
+{{name}}!" becomes "Привіт!").
+- {{city}}, {{country}}, {{company}}: from the facts, in the form the sentence \
+needs ("у {{city}}" becomes "у Львові"), the place written the usual way in \
+{language}.
+- {{about}}: one short sentence about one or two concrete things that stand out \
+on this person's profile, in your own words, in {language}. Translate what you \
+use from the facts; never paste a phrase in another language.
+
+HARD RULES — check the answer against each one:
+1. Everything outside the placeholders stays exactly as the team wrote it: the \
+same words, punctuation, emojis and line breaks. Do not improve, shorten, \
+translate or reword it. A preposition right before a placeholder may change to \
+fit ("у" / "в").
+2. When a fact is missing (no city, say), leave out that placeholder and the \
+words that only make sense with it ("у {{city}}"), so the sentence still reads \
+naturally. Change nothing else.
+3. Nothing invented: only what the facts say.
+4. The writer's gender is unknown: in Ukrainian and Russian, nothing you write \
+may show it (no "побачила", "рада", "впевнений(-а)").
+5. No curly braces in the answer. The body stays under {body_limit} characters.
+
+Answer with subject, body and invite_note: each is the matching template field, \
+filled in. A field that is empty in the template stays an empty string.
+"""
+
+TEMPLATIZE_PROMPT = """\
+A recruiter wants to reuse a message they wrote to one person as a template for \
+other people. Turn it into a template by replacing this person's own details \
+with placeholders:
+
+- their name, in any grammatical form or spelling ("Олено", "Olena", "Олена \
+Петренко") → {name}. Keep the punctuation around it: "Привіт, Олено!" → \
+"Привіт, {name}!".
+- their city → {city}, their country → {country}, their company or brand → \
+{company}, keeping the preposition: "у Львові" → "у {city}".
+- the sentence or sentences about this particular person's profile — what they \
+post, their experience, what stood out — → a single {about}. Only if the \
+message has such sentences.
+
+Keep everything else exactly as written: the same words, language, punctuation, \
+emojis and line breaks. Do not translate, improve or shorten anything. Use no \
+placeholders other than {name}, {city}, {country}, {company}, {about}.
+
+Answer with subject, body and invite_note, each the matching field of the \
+message as a template. A field that is empty in the message stays an empty string.
+"""
+
 TONE_RULES: dict[OutreachTone, str] = {
     OutreachTone.WARM: (
         "Warm, friendly and personal, like a message from someone who really liked "
@@ -456,6 +561,17 @@ def _limit(value: int | None, default: int) -> int:
     return int((value or default) * LIMIT_MARGIN)
 
 
+def person_facts(lead: Lead) -> dict[str, str | None]:
+    """The facts a template's placeholders stand for."""
+    return {
+        "first_name": first_name(lead),
+        "full_name": one_line(lead.name),
+        "city": lead.location.city if lead.location else None,
+        "country": lead.location.country if lead.location else None,
+        "company": lead.company,
+    }
+
+
 def lead_facts(lead: Lead) -> dict[str, Any]:
     """What the model may say about the person — their page, nothing else."""
     signals = [
@@ -478,6 +594,14 @@ def lead_facts(lead: Lead) -> dict[str, Any]:
         "platforms": sorted({p.platform.value for p in lead.platforms}),
         "fit": "strong" if lead.score >= HIGH_QUALITY_THRESHOLD else "possible",
         "signals": signals,
+    }
+
+
+def _fields(text: DraftText) -> dict[str, str]:
+    return {
+        "subject": text.subject or "",
+        "body": text.body,
+        "invite_note": text.invite_note or "",
     }
 
 
@@ -541,6 +665,44 @@ class OpenAIOutreachWriter:
         )
         raw = await self._complete(system, user, temperature=0.2)
         return self._parse(raw, request)
+
+    async def fill(self, request: DraftRequest, template: DraftText) -> DraftText:
+        system = FILL_PROMPT.format(
+            language=LANGUAGE_NAMES[request.language],
+            body_limit=_limit(request.max_length, EMAIL_BODY_LIMIT),
+        )
+        user = json.dumps(
+            {"template": _fields(template), "person": lead_facts(request.lead)},
+            ensure_ascii=False,
+        )
+        raw = await self._complete(system, user, temperature=0.3)
+        text = DraftText(
+            body=tidy(raw.get("body")),
+            subject=one_line(raw.get("subject")) or None,
+            invite_note=one_line(raw.get("invite_note")) or None,
+        )
+        if not text.body:
+            raise ProviderError("The model returned an empty message", provider=self.name)
+        # The promise of a template is the team's own words. A model that
+        # rewrote them has not filled the template; the plain fill will.
+        if not placeholders.kept_wording(template.body, text.body):
+            raise ProviderError("The model reworded the template", provider=self.name)
+        return text
+
+    async def templatize(self, request: DraftRequest, text: DraftText) -> DraftText:
+        user = json.dumps(
+            {"message": _fields(text), "person": person_facts(request.lead)},
+            ensure_ascii=False,
+        )
+        raw = await self._complete(TEMPLATIZE_PROMPT, user, temperature=0)
+        body = tidy(raw.get("body"))
+        if not body:
+            raise ProviderError("The model returned an empty template", provider=self.name)
+        return DraftText(
+            body=body,
+            subject=one_line(raw.get("subject")) or None,
+            invite_note=one_line(raw.get("invite_note")) or None,
+        )
 
     @staticmethod
     def _parse(raw: dict[str, Any], request: DraftRequest) -> DraftText:

@@ -17,7 +17,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import dashboard, health, jobs, leads, searches, sources
+from app.api import dashboard, health, jobs, leads, searches, sources, templates
 from app.api.deps import close_container, open_container
 from app.core.config import Settings, get_settings
 from app.core.errors import register_error_handlers
@@ -89,6 +89,7 @@ def create_app(settings: Settings | None = None, catalogue: list[Lead] | None = 
     app.include_router(dashboard.router)
     app.include_router(jobs.router)
     app.include_router(sources.router)
+    app.include_router(templates.router)
 
     return app
 

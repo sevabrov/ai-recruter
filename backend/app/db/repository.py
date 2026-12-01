@@ -22,6 +22,7 @@ from app.models.query import LeadPoint, LeadQuery, LeadStats, Page
 from app.models.rejection import RejectedCandidate, RejectionReason
 from app.models.scrape import ScrapeRecord, SourceReliability
 from app.models.search import Search
+from app.models.template import OutreachTemplate
 
 
 class Repository(Protocol):
@@ -99,6 +100,18 @@ class Repository(Protocol):
 
     async def add_outreach(self, lead_id: str, message: SentOutreach) -> None:
         """Append a sent message to the lead's record, the way `add_note` does."""
+
+    # ------------------------------------------------------------ templates
+    async def list_templates(self) -> list[OutreachTemplate]:
+        """The workspace's message templates: the default first, then newest first."""
+
+    async def get_template(self, template_id: str) -> OutreachTemplate | None: ...
+
+    async def save_template(self, template: OutreachTemplate) -> None:
+        """Insert or replace. Saving a default makes every other template not one."""
+
+    async def delete_template(self, template_id: str) -> bool:
+        """False when there was no such template."""
 
     async def lead_facets(self, user_id: str) -> tuple[list[str], list[Platform]]:
         """Countries and platforms actually present, for the filter menus."""

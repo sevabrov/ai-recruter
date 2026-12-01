@@ -96,6 +96,7 @@ class LeadService:
         body: str,
         subject: str | None = None,
         recipient: str | None = None,
+        template_id: str | None = None,
     ) -> Lead:
         """
         The user sent a message from their own account: keep it, and the lead
@@ -111,6 +112,7 @@ class LeadService:
             subject=(subject or "").strip() or None,
             body=body.strip(),
             recipient=recipient,
+            template_id=template_id,
             sent_at=now,
         )
         await self.repo.add_outreach(lead_id, message)

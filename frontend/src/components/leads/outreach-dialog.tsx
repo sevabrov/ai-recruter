@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, ExternalLink, Send, Sparkles } from "lucide-react";
+import { BookmarkPlus, Check, Copy, ExternalLink, Send, Sparkles } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -9,11 +9,25 @@ import { SelectField } from "@/components/ui/controls";
 import { Field, Input, Textarea } from "@/components/ui/field";
 import { Modal } from "@/components/ui/overlay";
 import { useToast } from "@/components/ui/toast";
-import { LOCALES, LOCALE_META, isAppLocale } from "@/i18n/routing";
+import {
+  TemplateForm,
+  canSave,
+  draftFrom,
+  toInput,
+  type TemplateDraft,
+} from "@/components/leads/template-editor";
+import { Link } from "@/i18n/navigation";
+import { DEFAULT_LOCALE, LOCALES, LOCALE_META, isAppLocale } from "@/i18n/routing";
 import { useTimeAgo } from "@/lib/format";
 import { OUTREACH_CHANNELS, availableChannels, defaultChannel } from "@/lib/outreach";
 import { cn } from "@/lib/utils";
-import { useGenerateOutreach, useRecordSentOutreach } from "@/services/hooks";
+import {
+  useCreateTemplate,
+  useGenerateOutreach,
+  useRecordSentOutreach,
+  useTemplates,
+  useTemplatize,
+} from "@/services/hooks";
 import type {
   Lead,
   OutreachChannel,
@@ -27,7 +41,10 @@ const TONES: OutreachTone[] = ["warm", "direct", "formal"];
 
 /** On LinkedIn a stranger can only be sent a connection request with a short note. */
 type LinkedInForm = "message" | "invite";
-type Stage = "edit" | "confirm";
+type Stage = "edit" | "confirm" | "template";
+
+/** The template select's value for "no template: the AI writes the message". */
+const AI_DRAFT = "ai";
 
 /**
  * Personalised outreach (spec §1, step 11): draft, send, record.
@@ -40,9 +57,16 @@ type Stage = "edit" | "confirm";
  * The draft is written in one of the interface's languages - the one the app is
  * open in, until the user picks another. Picking another translates the text
  * the user has now, edits included, rather than writing a new message.
+ *
+ * Or it is one of the team's templates, filled in for this lead: the team's own
+ * words, with the name, place and a sentence about the person put in. The
+ * default template is the one the dialog opens with. A message that worked can
+ * be saved as a template - with this lead's details turned into placeholders,
+ * which the user checks before it goes to everybody.
  */
 export function OutreachDialog({ lead }: { lead: Lead }) {
   const t = useTranslations("outreach");
+  const templates_ = useTranslations("templates");
   const common = useTranslations("common");
   const timeAgo = useTimeAgo();
   const { toast } = useToast();
@@ -54,7 +78,10 @@ export function OutreachDialog({ lead }: { lead: Lead }) {
   const [channel, setChannel] = useState<OutreachChannel>(() => defaultChannel(lead));
   const [tone, setTone] = useState<OutreachTone>("warm");
   const locale = useLocale();
-  const [language, setLanguage] = useState<OutreachLanguage>(isAppLocale(locale) ? locale : "uk");
+  const appLocale = isAppLocale(locale) ? locale : DEFAULT_LOCALE;
+  const [language, setLanguage] = useState<OutreachLanguage>(appLocale);
+  const [templateId, setTemplateId] = useState<string | null>(null);
+  const [templateDraft, setTemplateDraft] = useState<TemplateDraft | null>(null);
   const [form, setForm] = useState<LinkedInForm>("message");
   const [stage, setStage] = useState<Stage>("edit");
   // The words as the user leaves them: the draft is a starting point.
@@ -64,6 +91,9 @@ export function OutreachDialog({ lead }: { lead: Lead }) {
 
   const generate = useGenerateOutreach(lead.id);
   const record = useRecordSentOutreach(lead.id);
+  const templates = useTemplates();
+  const templatize = useTemplatize(lead.id);
+  const createTemplate = useCreateTemplate();
   const draft = generate.data;
 
   const isInvite = channel === "linkedin_dm" && form === "invite";
@@ -74,12 +104,18 @@ export function OutreachDialog({ lead }: { lead: Lead }) {
   const target = recipient?.chatUrl ?? recipient?.profileUrl ?? null;
   const lastSent = lead.outreach.at(-1);
 
-  type Choice = { channel?: OutreachChannel; tone?: OutreachTone; language?: OutreachLanguage };
+  type Choice = {
+    channel?: OutreachChannel;
+    tone?: OutreachTone;
+    language?: OutreachLanguage;
+    /** null: no template, the AI writes the message. */
+    templateId?: string | null;
+  };
 
   const run = (next: Choice, translate?: OutreachText) => {
     setStage("edit");
     generate.mutate(
-      { channel, tone, language, ...next, translate: translate ?? null },
+      { channel, tone, language, templateId, ...next, translate: translate ?? null },
       { onSuccess: (message: OutreachMessage) => fill(message) },
     );
   };
@@ -88,18 +124,24 @@ export function OutreachDialog({ lead }: { lead: Lead }) {
     setSubject(message.subject ?? "");
     setBody(message.body);
     setInviteNote(message.inviteNote ?? "");
+    // A template is filled in its own language; without the AI it stays in it.
+    if (isAppLocale(message.language)) setLanguage(message.language);
   };
 
   const openDialog = () => {
     setOpen(true);
     // A draft is the point of opening this - do not make the user ask for it.
-    if (!draft) run({});
+    if (draft) return;
+    const initial = templateId ?? templates.data?.find((entry) => entry.isDefault)?.id ?? null;
+    setTemplateId(initial);
+    run({ templateId: initial });
   };
 
   const change = (next: Choice) => {
     if (next.channel) setChannel(next.channel);
     if (next.tone) setTone(next.tone);
     if (next.language) setLanguage(next.language);
+    if (next.templateId !== undefined) setTemplateId(next.templateId);
     // A new language keeps the message: what is in the box now is translated.
     const current =
       next.language && draft && body.trim()
@@ -145,6 +187,7 @@ export function OutreachDialog({ lead }: { lead: Lead }) {
         subject: channel === "email" ? subject : null,
         body: text,
         recipient: recipient?.address ?? null,
+        templateId: draft?.templateId ?? null,
       },
       {
         onSuccess: () => {
@@ -156,6 +199,43 @@ export function OutreachDialog({ lead }: { lead: Lead }) {
       },
     );
   };
+
+  const startTemplate = () => {
+    setStage("template");
+    setTemplateDraft(null);
+    const current = {
+      language,
+      body,
+      subject: channel === "email" ? subject || null : null,
+      inviteNote: channel === "linkedin_dm" ? inviteNote || null : null,
+    };
+    templatize.mutate(current, {
+      onSuccess: (text) => setTemplateDraft(draftFrom(text, appLocale)),
+      // Without the suggestion the user can still make the template by hand;
+      // the editor points out the lead's name if it is left in.
+      onError: () => setTemplateDraft(draftFrom(current, appLocale)),
+    });
+  };
+
+  const saveTemplate = () => {
+    if (!templateDraft || !canSave(templateDraft)) return;
+    createTemplate.mutate(toInput(templateDraft), {
+      onSuccess: (saved) => {
+        toast({ title: templates_("saved"), description: templates_("savedBody"), tone: "good" });
+        setTemplateId(saved.id);
+        setStage("edit");
+      },
+      onError: () => toast({ title: templates_("saveFailed"), tone: "warn" }),
+    });
+  };
+
+  const templateOptions = [
+    { value: AI_DRAFT, label: t("aiDraft") },
+    ...(templates.data ?? []).map((entry) => ({
+      value: entry.id,
+      label: entry.isDefault ? `${entry.name} ★` : entry.name,
+    })),
+  ];
 
   const sendLabel = !recipient
     ? t("copyText")
@@ -182,7 +262,25 @@ export function OutreachDialog({ lead }: { lead: Lead }) {
         title={t("modalTitle", { name: lead.name.split(" ")[0] })}
         description={t("modalDescription")}
         footer={
-          stage === "confirm" ? (
+          stage === "template" ? (
+            <>
+              <Button
+                variant="ghost"
+                onClick={() => setStage("edit")}
+                disabled={createTemplate.isPending}
+              >
+                {common("back")}
+              </Button>
+              <Button
+                variant="primary"
+                onClick={saveTemplate}
+                disabled={!templateDraft || !canSave(templateDraft) || createTemplate.isPending}
+              >
+                <BookmarkPlus />
+                {createTemplate.isPending ? templates_("saving") : templates_("save")}
+              </Button>
+            </>
+          ) : stage === "confirm" ? (
             <>
               <Button variant="ghost" onClick={() => setStage("edit")} disabled={record.isPending}>
                 {t("notYet")}
@@ -199,7 +297,13 @@ export function OutreachDialog({ lead }: { lead: Lead }) {
               </Button>
               <Button variant="secondary" onClick={() => run({})} disabled={generate.isPending}>
                 <Sparkles />
-                {generate.isPending ? t("writing") : draft ? t("regenerate") : t("generate")}
+                {generate.isPending
+                  ? t("writing")
+                  : templateId
+                    ? t("refill")
+                    : draft
+                      ? t("regenerate")
+                      : t("generate")}
               </Button>
               <Button
                 variant="primary"
@@ -224,7 +328,26 @@ export function OutreachDialog({ lead }: { lead: Lead }) {
             </p>
           ) : null}
 
-          <div className="grid gap-4 sm:grid-cols-3">
+          {stage === "template" ? null : (
+            <Field
+              label={t("templateField")}
+              hint={
+                <Link href="/settings#templates" className="hover:text-accent hover:underline">
+                  {templates_("manage")}
+                </Link>
+              }
+            >
+              <SelectField
+                ariaLabel={t("templateField")}
+                value={templateId ?? AI_DRAFT}
+                onValueChange={(value) => change({ templateId: value === AI_DRAFT ? null : value })}
+                options={templateOptions}
+                className="w-full"
+              />
+            </Field>
+          )}
+
+          <div className={cn("grid gap-4 sm:grid-cols-3", stage === "template" && "hidden")}>
             <Field label={t("channel")}>
               <SelectField
                 ariaLabel={t("channel")}
@@ -234,9 +357,10 @@ export function OutreachDialog({ lead }: { lead: Lead }) {
                 className="w-full"
               />
             </Field>
-            <Field label={t("tone")}>
+            <Field label={t("tone")} hint={templateId ? t("toneFromTemplate") : undefined}>
               <SelectField
                 ariaLabel={t("tone")}
+                disabled={Boolean(templateId)}
                 value={tone}
                 onValueChange={(value) => change({ tone: value as OutreachTone })}
                 options={TONES.map((value) => ({ value, label: t(`tones.${value}`) }))}
@@ -254,7 +378,20 @@ export function OutreachDialog({ lead }: { lead: Lead }) {
             </Field>
           </div>
 
-          {stage === "confirm" ? (
+          {stage === "template" ? (
+            templateDraft ? (
+              <div className="flex flex-col gap-4">
+                <p className="rounded-card border border-line bg-surface-2 px-3.5 py-2.5 text-sm text-fg-muted">
+                  {templates_("fromDraftHint")}
+                </p>
+                <TemplateForm value={templateDraft} onChange={setTemplateDraft} lead={lead} />
+              </div>
+            ) : (
+              <p className="rounded-card border border-dashed border-line px-4 py-8 text-center text-sm text-fg-faint">
+                {templates_("preparing")}
+              </p>
+            )
+          ) : stage === "confirm" ? (
             <div className="rounded-card border border-line bg-surface-2 px-4 py-5 text-center">
               <p className="text-sm font-medium">
                 {t("confirmTitle", { address: recipient?.address ?? lead.name })}
@@ -277,7 +414,7 @@ export function OutreachDialog({ lead }: { lead: Lead }) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Recipient draft={draft} channel={channel} />
                 {draft.writer === "template" ? (
-                  <span title={t("templateHint")}>
+                  <span title={draft.templateId ? t("templatePlainHint") : t("templateHint")}>
                     <Badge tone="neutral">{t("template")}</Badge>
                   </span>
                 ) : null}
@@ -326,6 +463,18 @@ export function OutreachDialog({ lead }: { lead: Lead }) {
                 ) : null}
               </div>
               {tooLong ? <p className="text-xs text-warn">{t("tooLong", { limit })}</p> : null}
+              <div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="-ml-2"
+                  onClick={startTemplate}
+                  disabled={!body.trim() || generate.isPending}
+                >
+                  <BookmarkPlus />
+                  {t("saveAsTemplate")}
+                </Button>
+              </div>
             </div>
           ) : (
             <p className="rounded-card border border-dashed border-line px-4 py-8 text-center text-sm text-fg-faint">

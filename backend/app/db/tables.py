@@ -285,9 +285,33 @@ class OutreachMessageRow(Base):
     subject: Mapped[str | None] = mapped_column(Text)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     recipient: Mapped[str | None] = mapped_column(Text)
+    #: The template it was written from, if any. Not a foreign key: deleting a
+    #: template must not rewrite the record of what was sent.
+    template_id: Mapped[str | None] = mapped_column(String(64))
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     lead: Mapped[LeadRow] = relationship(back_populates="outreach")
+
+
+class OutreachTemplateRow(Base):
+    """
+    A message template, shared by the whole workspace: no owner column until
+    there are accounts to own one.
+    """
+
+    __tablename__ = "outreach_templates"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    language: Mapped[str] = mapped_column(String(8), nullable=False)
+    subject: Mapped[str | None] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    invite_note: Mapped[str | None] = mapped_column(Text)
+    is_default: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class JobRow(Base):

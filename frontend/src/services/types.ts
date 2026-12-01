@@ -531,6 +531,8 @@ export interface OutreachDraftRequest extends OutreachRequest {
   language: OutreachLanguage;
   /** On a language switch: translate this text rather than writing a new one. */
   translate?: OutreachText | null;
+  /** Fill in this team template instead of writing a message from scratch. */
+  templateId?: string | null;
 }
 
 /**
@@ -559,6 +561,8 @@ export interface OutreachMessage extends OutreachRequest {
   inviteNoteMaxLength?: number | null;
   /** Who wrote the words: the model, or the templates when it is unavailable. */
   writer: "openai" | "template";
+  /** The team template the draft was filled from, if any. */
+  templateId?: string | null;
   createdAt: string;
 }
 
@@ -567,6 +571,7 @@ export interface SentOutreachInput extends OutreachRequest {
   subject?: string | null;
   body: string;
   recipient?: string | null;
+  templateId?: string | null;
 }
 
 export interface SentOutreach extends OutreachRequest {
@@ -575,6 +580,43 @@ export interface SentOutreach extends OutreachRequest {
   body: string;
   recipient?: string | null;
   sentAt: string;
+}
+
+/* --------------------------------------------------------------- templates */
+
+/**
+ * A message the team wrote once and sends to many people. Placeholders are kept
+ * in their canonical spelling - `{name}`, `{city}`, `{country}`, `{company}`,
+ * `{about}` - and shown in the interface's language by `lib/placeholders.ts`.
+ * Shared by the whole workspace.
+ */
+export interface OutreachTemplate {
+  id: string;
+  name: string;
+  language: OutreachLanguage;
+  subject?: string | null;
+  body: string;
+  inviteNote?: string | null;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TemplateInput {
+  name: string;
+  language: OutreachLanguage;
+  subject?: string | null;
+  body: string;
+  inviteNote?: string | null;
+  isDefault?: boolean;
+}
+
+/** A suggested template made from a message to one lead. Nothing is saved yet. */
+export interface TemplateText {
+  language: OutreachLanguage;
+  subject?: string | null;
+  body: string;
+  inviteNote?: string | null;
 }
 
 /* --------------------------------------------------------------- dashboard */
@@ -698,7 +740,16 @@ export interface LeadService {
   generateOutreach(id: string, request: OutreachDraftRequest): Promise<OutreachMessage>;
   /** Record a message the user sent from their own account; the lead becomes contacted. */
   recordSentOutreach(id: string, input: SentOutreachInput): Promise<Lead>;
+  /** This lead's details in a message made placeholders: a template to check and save. */
+  templatize(id: string, text: TemplateText): Promise<TemplateText>;
   facets(): Promise<{ countries: string[]; platforms: Platform[] }>;
+}
+
+export interface TemplateService {
+  list(): Promise<OutreachTemplate[]>;
+  create(input: TemplateInput): Promise<OutreachTemplate>;
+  update(id: string, input: Partial<TemplateInput>): Promise<OutreachTemplate>;
+  remove(id: string): Promise<void>;
 }
 
 export interface DashboardService {

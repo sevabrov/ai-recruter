@@ -17,6 +17,8 @@ fits the channel's limits before it is pasted there.
 
 import re
 import uuid
+from collections.abc import Awaitable
+from dataclasses import replace
 from datetime import UTC, datetime
 from urllib.parse import unquote, urlsplit
 
@@ -24,6 +26,8 @@ from app.core.errors import ProviderError
 from app.core.logging import get_logger
 from app.models.common import OutreachChannel, OutreachLanguage, OutreachTone, Platform
 from app.models.lead import Lead, LeadPlatform, OutreachMessage, OutreachRecipient
+from app.models.template import OutreachTemplate
+from app.services.leads import placeholders
 from app.services.leads.outreach_writer import (
     DraftRequest,
     DraftText,
@@ -77,38 +81,49 @@ class OutreachService:
         tone: OutreachTone,
         language: OutreachLanguage,
         translate: DraftText | None = None,
+        template: OutreachTemplate | None = None,
     ) -> OutreachMessage:
         """
-        A new draft, or — with `translate` — the user's current text in `language`.
-        """
-        linkedin = channel is OutreachChannel.LINKEDIN_DM
-        request = DraftRequest(
-            lead=lead,
-            channel=channel,
-            tone=tone,
-            language=language,
-            max_length=MAX_LENGTH.get(channel),
-            invite_note_max_length=INVITE_NOTE_MAX_LENGTH if linkedin else None,
-        )
-        writer = self._writer
-        try:
-            text = await (
-                writer.translate(request, translate) if translate else writer.write(request)
-            )
-        except ProviderError as error:
-            log.warning(
-                "outreach_writer_failed",
-                extra={"writer": writer.name, "error": str(error), "lead_id": lead.id},
-            )
-            writer = self._templates
-            text = self._templates.compose(request)
+        A new draft; with `template`, the team's template filled in for this
+        lead; with `translate`, the user's current text in `language`.
 
+        A template is filled in its own language and then translated when another
+        is asked for. Without a model nothing can be translated, so the draft
+        stays in the template's language — the message says which — rather than
+        be swapped for a built-in text the team never wrote.
+        """
+        request = self._request(lead, channel=channel, tone=tone, language=language)
+        writer = self._writer
+
+        if template is not None and (translate is None or writer is self._templates):
+            own = replace(request, language=template.language)
+            writer, text = await self._fill(own, template)
+            request = own
+            if language != template.language and writer is not self._templates:
+                wanted = replace(own, language=language)
+                translated = await self._try(writer.translate(wanted, text), lead=lead)
+                if translated is not None:
+                    request, text = wanted, translated
+        else:
+            try:
+                text = await (
+                    writer.translate(request, translate) if translate else writer.write(request)
+                )
+            except ProviderError as error:
+                self._failed(writer, error, lead)
+                writer = self._templates
+                text = self._templates.compose(request)
+
+        if template is not None:
+            text = self._complete_from_builtin(request, text)
+
+        linkedin = channel is OutreachChannel.LINKEDIN_DM
         return OutreachMessage(
             id=f"msg_{uuid.uuid4().hex[:10]}",
             lead_id=lead.id,
             channel=channel,
             tone=tone,
-            language=language.value,
+            language=request.language.value,
             subject=text.subject if channel is OutreachChannel.EMAIL else None,
             body=shorten(tidy(text.body), request.max_length),
             recipient=recipient(lead, channel),
@@ -120,7 +135,93 @@ class OutreachService:
             ),
             invite_note_max_length=request.invite_note_max_length,
             writer=writer.name,
+            template_id=template.id if template else None,
             created_at=datetime.now(UTC),
+        )
+
+    async def templatize(
+        self, lead: Lead, text: DraftText, *, language: OutreachLanguage
+    ) -> DraftText:
+        """
+        A message written to `lead`, with their name, place, company and the
+        sentence about them made placeholders — a template to check and save.
+        """
+        request = self._request(
+            lead, channel=OutreachChannel.INSTAGRAM_DM, tone=OutreachTone.WARM, language=language
+        )
+        result = await self._try(self._writer.templatize(request, text), lead=lead)
+        if result is None:
+            result = await self._templates.templatize(request, text)
+
+        def clean(value: str | None) -> str | None:
+            return placeholders.normalize(tidy(value)) or None
+
+        return DraftText(
+            body=clean(result.body) or "",
+            subject=clean(result.subject),
+            invite_note=clean(result.invite_note),
+        )
+
+    # ------------------------------------------------------------- internals
+    @staticmethod
+    def _request(
+        lead: Lead,
+        *,
+        channel: OutreachChannel,
+        tone: OutreachTone,
+        language: OutreachLanguage,
+    ) -> DraftRequest:
+        linkedin = channel is OutreachChannel.LINKEDIN_DM
+        return DraftRequest(
+            lead=lead,
+            channel=channel,
+            tone=tone,
+            language=language,
+            max_length=MAX_LENGTH.get(channel),
+            invite_note_max_length=INVITE_NOTE_MAX_LENGTH if linkedin else None,
+        )
+
+    async def _fill(
+        self, request: DraftRequest, template: OutreachTemplate
+    ) -> tuple[OutreachWriter, DraftText]:
+        words = DraftText(
+            body=template.body, subject=template.subject, invite_note=template.invite_note
+        )
+        filled = await self._try(self._writer.fill(request, words), lead=request.lead)
+        if filled is not None:
+            # Whatever the model left in braces is filled plainly, never sent.
+            return self._writer, self._templates.fill_plainly(request, filled)
+        return self._templates, self._templates.fill_plainly(request, words)
+
+    def _complete_from_builtin(self, request: DraftRequest, text: DraftText) -> DraftText:
+        """A template without an email subject or a LinkedIn note borrows the built-in one."""
+        needs_subject = request.channel is OutreachChannel.EMAIL and not text.subject
+        needs_note = bool(request.invite_note_max_length) and not text.invite_note
+        if not (needs_subject or needs_note):
+            return text
+        builtin = self._templates.compose(request)
+        return replace(
+            text,
+            subject=text.subject or builtin.subject,
+            invite_note=text.invite_note or builtin.invite_note,
+        )
+
+    async def _try[T](self, work: Awaitable[T], *, lead: Lead | None = None) -> T | None:
+        try:
+            return await work
+        except ProviderError as error:
+            self._failed(self._writer, error, lead)
+            return None
+
+    @staticmethod
+    def _failed(writer: OutreachWriter, error: ProviderError, lead: Lead | None) -> None:
+        log.warning(
+            "outreach_writer_failed",
+            extra={
+                "writer": writer.name,
+                "error": str(error),
+                "lead_id": lead.id if lead else None,
+            },
         )
 
 

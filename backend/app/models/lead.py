@@ -86,6 +86,8 @@ class SentOutreach(BaseModel):
     body: str
     #: Who it went to on that channel: a handle, a profile address or an email.
     recipient: str | None = None
+    #: The template the message was written from, if any.
+    template_id: str | None = None
     sent_at: datetime
 
 
@@ -185,4 +187,6 @@ class OutreachMessage(BaseModel):
     invite_note_max_length: int | None = None
     #: Who wrote the words: "openai" or "template" — never dressed up as the other.
     writer: str = "template"
+    #: The team's template the draft was filled from, if any.
+    template_id: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

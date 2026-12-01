@@ -4,6 +4,7 @@ import { Check, Database, FileSearch, Monitor, Radio } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { PageHeader } from "@/components/layout/page-header";
+import { TemplatesCard } from "@/components/leads/templates-card";
 import { Badge, Dot } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { SwitchField } from "@/components/ui/controls";
@@ -209,6 +210,8 @@ export default function SettingsPage() {
             />
           </CardBody>
         </Card>
+
+        <TemplatesCard />
 
         <Card>
           <CardHeader

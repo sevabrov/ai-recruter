@@ -37,6 +37,7 @@ from app.services.brief.parser import ResilientBriefParser
 from app.services.dashboard.dashboard_service import DashboardService
 from app.services.leads.lead_service import LeadService
 from app.services.leads.outreach import OutreachService
+from app.services.leads.template_service import TemplateService
 from app.services.scoring.scoring_service import ScoringService
 from app.services.search.pipeline import SearchPipeline
 from app.services.search.providers.base import SearchProvider
@@ -62,6 +63,7 @@ class Container:
     searches: SearchService
     leads: LeadService
     outreach: OutreachService
+    templates: TemplateService
     dashboard: DashboardService
 
 
@@ -129,6 +131,7 @@ def build_container(
         searches=searches,
         leads=leads,
         outreach=OutreachService(build_outreach_writer(settings)),
+        templates=TemplateService(repository),
         dashboard=DashboardService(searches, leads),
     )
 

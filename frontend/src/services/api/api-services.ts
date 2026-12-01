@@ -13,6 +13,10 @@ import type {
   LeadFilters,
   LeadService,
   OutreachMessage,
+  OutreachTemplate,
+  TemplateInput,
+  TemplateService,
+  TemplateText,
   OutreachDraftRequest,
   SentOutreachInput,
   Paginated,
@@ -118,8 +122,30 @@ export class ApiLeadService implements LeadService {
     return request<Lead>(`/leads/${id}/outreach/sent`, { method: "POST", body: input });
   }
 
+  templatize(id: string, text: TemplateText) {
+    return request<TemplateText>(`/leads/${id}/outreach/template`, { method: "POST", body: text });
+  }
+
   facets() {
     return request<{ countries: string[]; platforms: Platform[] }>("/leads/facets");
+  }
+}
+
+export class ApiTemplateService implements TemplateService {
+  list() {
+    return request<OutreachTemplate[]>("/outreach-templates");
+  }
+
+  create(input: TemplateInput) {
+    return request<OutreachTemplate>("/outreach-templates", { method: "POST", body: input });
+  }
+
+  update(id: string, input: Partial<TemplateInput>) {
+    return request<OutreachTemplate>(`/outreach-templates/${id}`, { method: "PATCH", body: input });
+  }
+
+  remove(id: string) {
+    return request<void>(`/outreach-templates/${id}`, { method: "DELETE" });
   }
 }
 

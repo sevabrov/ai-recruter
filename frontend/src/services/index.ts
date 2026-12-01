@@ -10,12 +10,14 @@ import {
   ApiDashboardService,
   ApiLeadService,
   ApiSearchService,
+  ApiTemplateService,
   ApiWorkspaceService,
 } from "./api/api-services";
 import type {
   DashboardService,
   LeadService,
   SearchService,
+  TemplateService,
   WorkspaceService,
 } from "./types";
 
@@ -24,6 +26,7 @@ type ServiceRegistry = {
   leads: LeadService;
   dashboard: DashboardService;
   workspace: WorkspaceService;
+  templates: TemplateService;
 };
 
 export const services: ServiceRegistry = {
@@ -31,6 +34,7 @@ export const services: ServiceRegistry = {
   leads: new ApiLeadService(),
   dashboard: new ApiDashboardService(),
   workspace: new ApiWorkspaceService(),
+  templates: new ApiTemplateService(),
 };
 
 export * from "./types";
