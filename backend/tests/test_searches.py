@@ -4,11 +4,18 @@ Search lifecycle — the flow the client clicks through (spec §12–14, §39, �
 
 import time
 
-from tests.conftest import MIHI_SPAIN, run_search, start_search, wait_for, wait_for_job
+from tests.conftest import (
+    MIHI_SPAIN,
+    confirmed_start,
+    run_search,
+    start_search,
+    wait_for,
+    wait_for_job,
+)
 
 
 def test_create_returns_immediately_with_a_queued_search(client):
-    response = client.post("/searches", json={"name": "MIHI Spain", "criteria": MIHI_SPAIN})
+    response = confirmed_start(client, "MIHI Spain", MIHI_SPAIN)
 
     assert response.status_code == 202
     body = response.json()

@@ -19,11 +19,17 @@ Two things are worth reading closely:
   unrelated rows. Linking happens here because only the store sees every search.
 """
 
-from sqlalchemy import Select, and_, delete, exists, func, select, update
+import hashlib
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from sqlalchemy import Select, and_, case, delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.core.errors import SpendLimitError, TooManyActiveSearchesError
 from app.core.logging import get_logger
 from app.db.engine import SessionFactory
 from app.db.mappers import (
@@ -53,6 +59,8 @@ from app.db.tables import (
     ScrapeRow,
     SearchRejectionRow,
     SearchRow,
+    SpendEntryRow,
+    UserIdentityRow,
     UserRow,
 )
 from app.models.common import (
@@ -63,18 +71,30 @@ from app.models.common import (
     Platform,
     SearchStatus,
 )
-from app.models.job import Job
+from app.models.job import Job, JobStatus
 from app.models.lead import Lead, LeadNote, LeadSighting, SentOutreach
 from app.models.query import LeadPoint, LeadQuery, LeadStats, Page
 from app.models.rejection import RejectedCandidate, RejectionReason
 from app.models.scrape import USABLE_OUTCOMES, ScrapeOutcome, ScrapeRecord, SourceReliability
-from app.models.search import Search
+from app.models.search import RUNNING_STATUSES, Search
+from app.models.spend import SpendKind, SpendPeriod, SpendPolicy, SpendScope, SpendStatus
 from app.models.template import OutreachTemplate
 
 log = get_logger(__name__)
 
 #: A search in one of these states is finished; the worker must not write over it.
 FINISHED_STATUSES = (SearchStatus.CANCELLED.value, SearchStatus.FAILED.value)
+
+#: Searches counted against the limits on searches running at once.
+ACTIVE_STATUSES = tuple(status.value for status in RUNNING_STATUSES)
+
+#: Jobs a process may still be working on.
+LIVE_JOB_STATUSES = (JobStatus.QUEUED.value, JobStatus.RUNNING.value)
+
+#: Serialises everything that checks a spending limit and then records spend, so
+#: two requests cannot both pass a check that only one of them fits under. One
+#: lock for the whole service: starts are rare, and the transaction is short.
+SPEND_LOCK_KEY = 0x5E4C_0011
 
 
 class PostgresRepository(Repository):
@@ -278,10 +298,12 @@ class PostgresRepository(Repository):
             session.add(outreach_row(lead_id, message))
 
     # ------------------------------------------------------------ templates
-    async def list_templates(self) -> list[OutreachTemplate]:
+    async def list_templates(self, user_id: str) -> list[OutreachTemplate]:
         async with self._session() as session:
             rows = await session.scalars(
-                select(OutreachTemplateRow).order_by(
+                select(OutreachTemplateRow)
+                .where(OutreachTemplateRow.user_id == user_id)
+                .order_by(
                     OutreachTemplateRow.is_default.desc(),
                     OutreachTemplateRow.updated_at.desc(),
                     OutreachTemplateRow.id,
@@ -289,29 +311,39 @@ class PostgresRepository(Repository):
             )
             return [to_template(row) for row in rows]
 
-    async def get_template(self, template_id: str) -> OutreachTemplate | None:
+    async def get_template(self, user_id: str, template_id: str) -> OutreachTemplate | None:
         async with self._session() as session:
             row = await session.get(OutreachTemplateRow, template_id)
-            return to_template(row) if row else None
+            return to_template(row) if row and row.user_id == user_id else None
 
     async def save_template(self, template: OutreachTemplate) -> None:
         async with self._session() as session, session.begin():
+            row = await session.get(OutreachTemplateRow, template.id)
+            if row is not None and row.user_id != template.user_id:
+                # Ids are random, so this is a forged id, never a collision.
+                raise ValueError(f"Template {template.id} belongs to another account")
             if template.is_default:
+                # Only the author's own default gives way to the new one.
                 await session.execute(
                     update(OutreachTemplateRow)
-                    .where(OutreachTemplateRow.id != template.id)
+                    .where(
+                        OutreachTemplateRow.user_id == template.user_id,
+                        OutreachTemplateRow.id != template.id,
+                    )
                     .values(is_default=False)
                 )
-            row = await session.get(OutreachTemplateRow, template.id)
             if row is None:
                 row = OutreachTemplateRow()
                 session.add(row)
             apply_template(row, template)
 
-    async def delete_template(self, template_id: str) -> bool:
+    async def delete_template(self, user_id: str, template_id: str) -> bool:
         async with self._session() as session, session.begin():
             result = await session.execute(
-                delete(OutreachTemplateRow).where(OutreachTemplateRow.id == template_id)
+                delete(OutreachTemplateRow).where(
+                    OutreachTemplateRow.id == template_id,
+                    OutreachTemplateRow.user_id == user_id,
+                )
             )
             return bool(result.rowcount)
 
@@ -385,6 +417,26 @@ class PostgresRepository(Repository):
                 session.add(row)
             apply_job(row, job)
 
+    async def touch_jobs(self, instance_id: str, job_ids: list[str]) -> None:
+        if not job_ids:
+            return
+        async with self._session() as session, session.begin():
+            await session.execute(
+                update(JobRow)
+                .where(JobRow.id.in_(job_ids), JobRow.status.in_(LIVE_JOB_STATUSES))
+                .values(instance_id=instance_id, heartbeat_at=func.now())
+            )
+
+    async def stale_jobs(self, before: datetime) -> list[Job]:
+        last_sign_of_life = func.coalesce(JobRow.heartbeat_at, JobRow.started_at, JobRow.created_at)
+        async with self._session() as session:
+            rows = await session.scalars(
+                select(JobRow)
+                .where(JobRow.status.in_(LIVE_JOB_STATUSES), last_sign_of_life < before)
+                .order_by(JobRow.created_at)
+            )
+            return [to_job(row) for row in rows]
+
     # --------------------------------------------------------- scrape cache
     async def get_scrape(self, canonical_url: str) -> ScrapeRecord | None:
         async with self._session() as session:
@@ -444,15 +496,150 @@ class PostgresRepository(Repository):
             log.warning("database_unreachable", exc_info=True)
             return False
 
-    async def ensure_owner(self, user_id: str) -> None:
+    async def ensure_owner(self, user_id: str, workspace_id: str = "ws_local") -> None:
         """
-        The workspace owner's row, created on first boot. Every other table points
+        The development owner's row, created on first boot. Every other table points
         at it, so it has to exist before the first search is saved.
         """
         async with self._session() as session, session.begin():
             await session.execute(
-                insert(UserRow).values(id=user_id).on_conflict_do_nothing(index_elements=["id"])
+                insert(UserRow)
+                .values(id=user_id, workspace_id=workspace_id)
+                .on_conflict_do_nothing(index_elements=["id"])
             )
+
+    # -------------------------------------------------------------- identity
+    async def resolve_identity(
+        self, provider: str, workspace_id: str, subject: str, email: str | None
+    ) -> str:
+        async with self._session() as session, session.begin():
+            row = await session.get(UserIdentityRow, (provider, workspace_id, subject))
+            if row is not None:
+                row.last_seen_at = datetime.now(UTC)
+                if email and row.email != email:
+                    row.email = email
+                return row.user_id
+
+            # Derived, not random: two first requests racing each other insert the
+            # same account, and the loser's insert is a no-op instead of an orphan.
+            user_id = account_id(provider, workspace_id, subject)
+            await session.execute(
+                insert(UserRow)
+                .values(id=user_id, workspace_id=workspace_id, email=email)
+                .on_conflict_do_nothing(index_elements=["id"])
+            )
+            await session.execute(
+                insert(UserIdentityRow)
+                .values(
+                    provider=provider,
+                    workspace_id=workspace_id,
+                    subject=subject,
+                    user_id=user_id,
+                    email=email,
+                )
+                .on_conflict_do_nothing()
+            )
+            return user_id
+
+    # -------------------------------------------------------------- spending
+    async def start_search(
+        self, search: Search, *, reservation_eur: float, policy: SpendPolicy
+    ) -> tuple[Search, bool]:
+        async with self._session() as session, session.begin():
+            await session.execute(select(func.pg_advisory_xact_lock(SPEND_LOCK_KEY)))
+            if search.idempotency_key:
+                existing = await session.scalar(
+                    select(SearchRow).where(
+                        SearchRow.user_id == search.user_id,
+                        SearchRow.idempotency_key == search.idempotency_key,
+                    )
+                )
+                if existing is not None:
+                    return to_search(existing), False
+
+            await _check_active(session, search.user_id, search.workspace_id, policy)
+            amount = _money(reservation_eur)
+            await _check_caps(session, search.user_id, search.workspace_id, amount, policy)
+
+            session.add(apply_search(SearchRow(), search))
+            if amount > 0:
+                session.add(
+                    SpendEntryRow(
+                        id=_spend_id(),
+                        user_id=search.user_id,
+                        workspace_id=search.workspace_id,
+                        kind=SpendKind.SEARCH.value,
+                        search_id=search.id,
+                        status=SpendStatus.RESERVED.value,
+                        reserved_eur=amount,
+                        created_at=datetime.now(UTC),
+                    )
+                )
+            return search, True
+
+    async def charge(
+        self,
+        user_id: str,
+        workspace_id: str,
+        kind: SpendKind,
+        amount_eur: float,
+        policy: SpendPolicy,
+    ) -> None:
+        amount = _money(amount_eur)
+        async with self._session() as session, session.begin():
+            await session.execute(select(func.pg_advisory_xact_lock(SPEND_LOCK_KEY)))
+            await _check_caps(session, user_id, workspace_id, amount, policy)
+            now = datetime.now(UTC)
+            session.add(
+                SpendEntryRow(
+                    id=_spend_id(),
+                    user_id=user_id,
+                    workspace_id=workspace_id,
+                    kind=kind.value,
+                    status=SpendStatus.SETTLED.value,
+                    reserved_eur=amount,
+                    amount_eur=amount,
+                    created_at=now,
+                    settled_at=now,
+                )
+            )
+
+    async def settle_search_spend(self, search_id: str, amount_eur: float | None) -> int:
+        amount = _money(amount_eur) if amount_eur is not None else SpendEntryRow.reserved_eur
+        async with self._session() as session, session.begin():
+            result = await session.execute(
+                update(SpendEntryRow)
+                .where(
+                    SpendEntryRow.search_id == search_id,
+                    SpendEntryRow.status == SpendStatus.RESERVED.value,
+                )
+                .values(status=SpendStatus.SETTLED.value, amount_eur=amount, settled_at=func.now())
+            )
+            return result.rowcount
+
+    async def unsettled_searches(self, before: datetime) -> list[str]:
+        running = select(SearchRow.id).where(SearchRow.status.in_(ACTIVE_STATUSES))
+        async with self._session() as session:
+            rows = await session.scalars(
+                select(SpendEntryRow.search_id)
+                .where(
+                    SpendEntryRow.status == SpendStatus.RESERVED.value,
+                    SpendEntryRow.search_id.is_not(None),
+                    SpendEntryRow.created_at < before,
+                    SpendEntryRow.search_id.not_in(running),
+                )
+                .distinct()
+            )
+            return [search_id for search_id in rows if search_id]
+
+    async def spent(self, *, user_id: str | None = None, since: datetime | None = None) -> float:
+        stmt = select(func.coalesce(func.sum(_charged()), 0))
+        if user_id is not None:
+            stmt = stmt.where(SpendEntryRow.user_id == user_id)
+        if since is not None:
+            stmt = stmt.where(SpendEntryRow.created_at >= since)
+        async with self._session() as session:
+            return float(await session.scalar(stmt) or 0)
 
     async def purge(self) -> None:
         """Leave the database empty. Used by the test suite."""
@@ -464,6 +651,7 @@ class PostgresRepository(Repository):
             await session.execute(delete(JobRow))
             await session.execute(delete(SearchRow))
             await session.execute(delete(ScrapeRow))
+            await session.execute(delete(SpendEntryRow))
 
 
 # --------------------------------------------------------------------- people
@@ -650,3 +838,93 @@ def _ordered(stmt: Select, sort: LeadSort) -> Select:
     if sort is LeadSort.NEWEST:
         return stmt.order_by(LeadRow.created_at.desc(), LeadRow.id)
     return stmt.order_by(LeadRow.score.desc(), func.lower(LeadRow.name), LeadRow.id)
+
+
+# ------------------------------------------------------------------- spending
+def account_id(provider: str, workspace_id: str, subject: str) -> str:
+    """The account an identity maps to: stable, and unguessable from outside."""
+    digest = hashlib.sha256(f"{provider}\0{workspace_id}\0{subject}".encode()).hexdigest()
+    return f"usr_{digest[:24]}"
+
+
+def _spend_id() -> str:
+    return f"spd_{uuid.uuid4().hex[:16]}"
+
+
+def _money(value: float) -> Decimal:
+    """Rounded up to the cent: a reservation is never smaller than the quote."""
+    cents = Decimal(str(max(0.0, value))) * 100
+    return cents.to_integral_value(rounding="ROUND_CEILING") / 100
+
+
+def _charged():
+    """What one ledger entry counts against a cap right now."""
+    return case(
+        (SpendEntryRow.status == SpendStatus.RESERVED.value, SpendEntryRow.reserved_eur),
+        else_=func.coalesce(SpendEntryRow.amount_eur, SpendEntryRow.reserved_eur),
+    )
+
+
+def period_start(period: SpendPeriod, now: datetime) -> datetime:
+    day = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    return day if period is SpendPeriod.DAY else day.replace(day=1)
+
+
+async def _check_caps(
+    session: AsyncSession,
+    user_id: str,
+    workspace_id: str,
+    amount: Decimal,
+    policy: SpendPolicy,
+) -> None:
+    if amount <= 0:
+        return
+    now = datetime.now(UTC)
+    for cap in policy.caps:
+        if cap.limit_eur <= 0:
+            continue
+        stmt = select(func.coalesce(func.sum(_charged()), 0)).where(
+            SpendEntryRow.created_at >= period_start(cap.period, now)
+        )
+        if cap.scope is SpendScope.USER:
+            stmt = stmt.where(SpendEntryRow.user_id == user_id)
+        elif cap.scope is SpendScope.WORKSPACE:
+            stmt = stmt.where(SpendEntryRow.workspace_id == workspace_id)
+        used = Decimal(await session.scalar(stmt) or 0)
+        limit = Decimal(str(cap.limit_eur))
+        if used + amount > limit:
+            raise SpendLimitError(
+                f"The {cap.scope.value} spending limit for this {cap.period.value} is reached",
+                scope=cap.scope.value,
+                period=cap.period.value,
+                capEur=float(limit),
+                usedEur=float(used),
+                requestedEur=float(amount),
+            )
+
+
+async def _check_active(
+    session: AsyncSession, user_id: str, workspace_id: str, policy: SpendPolicy
+) -> None:
+    limits = (
+        (SpendScope.USER, policy.max_active_per_user, SearchRow.user_id == user_id),
+        (
+            SpendScope.WORKSPACE,
+            policy.max_active_per_workspace,
+            SearchRow.workspace_id == workspace_id,
+        ),
+        (SpendScope.SYSTEM, policy.max_active_system, None),
+    )
+    for scope, limit, condition in limits:
+        if limit <= 0:
+            continue
+        stmt = select(func.count()).where(SearchRow.status.in_(ACTIVE_STATUSES))
+        if condition is not None:
+            stmt = stmt.where(condition)
+        running = await session.scalar(stmt) or 0
+        if running >= limit:
+            raise TooManyActiveSearchesError(
+                f"{running} searches are already running ({scope.value} limit {limit})",
+                scope=scope.value,
+                limit=limit,
+            )

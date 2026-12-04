@@ -23,6 +23,7 @@ which is exactly the case a document column handles badly.
 """
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
@@ -31,6 +32,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     text,
@@ -53,9 +55,9 @@ def _now() -> Any:
 
 class UserRow(Base):
     """
-    Phase 8 fills this table from real sign-ups. Until then it holds exactly one
-    row — but the ownership column on every other table is a real foreign key
-    from day one, so scoping queries by user is never bolted on later (spec §55).
+    An account: one person inside one workspace (spec §55). Created the first time
+    an identity is seen (`UserIdentityRow`), or as the development owner. Every
+    owned table points here, so data is private to the account that made it.
     """
 
     __tablename__ = "users"
@@ -63,19 +65,60 @@ class UserRow(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     email: Mapped[str | None] = mapped_column(String(320))
     name: Mapped[str | None] = mapped_column(String(200))
+    workspace_id: Mapped[str] = mapped_column(
+        String(128), nullable=False, server_default=text("'ws_local'"), index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_now())
+
+
+class UserIdentityRow(Base):
+    """
+    Who vouched for an account: the provider (the AI assistant's token issuer, or
+    `google` once standalone sign-in arrives), the workspace on its side and its
+    subject. Never matched by email — the same address from two providers or in
+    two workspaces is two accounts until someone links them deliberately.
+    """
+
+    __tablename__ = "user_identities"
+
+    provider: Mapped[str] = mapped_column(String(200), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(200), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    #: As the provider last reported it. Shown, never used to find an account.
+    email: Mapped[str | None] = mapped_column(String(320))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_now())
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_now())
 
 
 class SearchRow(Base):
     """One search run (spec §24): the request, how far it got and what it cost."""
 
     __tablename__ = "searches"
-    __table_args__ = (Index("ix_searches_user_created", "user_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_searches_user_created", "user_id", "created_at"),
+        # A retried POST /searches with the same key finds the search it started.
+        Index(
+            "ux_searches_user_idempotency",
+            "user_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[str] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    #: Denormalised from the account, so the workspace's running searches are one
+    #: indexed count rather than a join on every start.
+    workspace_id: Mapped[str] = mapped_column(
+        String(128), nullable=False, server_default=text("'ws_local'"), index=True
+    )
+    idempotency_key: Mapped[str | None] = mapped_column(String(128))
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
 
@@ -295,13 +338,16 @@ class OutreachMessageRow(Base):
 
 class OutreachTemplateRow(Base):
     """
-    A message template, shared by the whole workspace: no owner column until
-    there are accounts to own one.
+    A message template, private to the account that wrote it. Sharing with the
+    rest of the workspace is a later, deliberate decision.
     """
 
     __tablename__ = "outreach_templates"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     language: Mapped[str] = mapped_column(String(8), nullable=False)
     subject: Mapped[str | None] = mapped_column(Text)
@@ -337,6 +383,46 @@ class JobRow(Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: The process running the job, and when it last said it was alive. A job whose
+    #: heartbeat stopped belongs to a process that died (`JobService.recover`).
+    instance_id: Mapped[str | None] = mapped_column(String(64))
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SpendEntryRow(Base):
+    """
+    Money committed to paid providers, for the spending caps (core/config.py).
+
+    A search writes one entry when it starts, `reserved` at its quoted ceiling, and
+    settles it at what the run measured when it ends. A paid model call outside a
+    search writes one `settled` entry. A cap counts a reserved entry at its
+    reservation and a settled one at its amount, so a running search is counted
+    at the most it may still spend.
+
+    No foreign keys on purpose: removing an account must not rewrite the record of
+    what the service spent.
+    """
+
+    __tablename__ = "spend_entries"
+    __table_args__ = (
+        Index("ix_spend_entries_user_created", "user_id", "created_at"),
+        Index("ix_spend_entries_workspace_created", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    #: `search`, `brief_parse` or `outreach`.
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    search_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    #: `reserved` or `settled`.
+    status: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    reserved_eur: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
+    amount_eur: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ScrapeRow(Base):

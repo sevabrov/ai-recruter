@@ -13,6 +13,7 @@ back the whole table — the filters became WHERE clauses, the sort became ORDER
 and the page became LIMIT/OFFSET.
 """
 
+from datetime import datetime
 from typing import Protocol
 
 from app.models.common import Platform
@@ -22,6 +23,7 @@ from app.models.query import LeadPoint, LeadQuery, LeadStats, Page
 from app.models.rejection import RejectedCandidate, RejectionReason
 from app.models.scrape import ScrapeRecord, SourceReliability
 from app.models.search import Search
+from app.models.spend import SpendKind, SpendPolicy
 from app.models.template import OutreachTemplate
 
 
@@ -102,16 +104,20 @@ class Repository(Protocol):
         """Append a sent message to the lead's record, the way `add_note` does."""
 
     # ------------------------------------------------------------ templates
-    async def list_templates(self) -> list[OutreachTemplate]:
-        """The workspace's message templates: the default first, then newest first."""
+    async def list_templates(self, user_id: str) -> list[OutreachTemplate]:
+        """The account's own message templates: the default first, then newest first."""
 
-    async def get_template(self, template_id: str) -> OutreachTemplate | None: ...
+    async def get_template(self, user_id: str, template_id: str) -> OutreachTemplate | None:
+        """None when there is no such template *of this account*."""
 
     async def save_template(self, template: OutreachTemplate) -> None:
-        """Insert or replace. Saving a default makes every other template not one."""
+        """
+        Insert or replace. Saving a default makes the author's other templates not
+        one — never another account's.
+        """
 
-    async def delete_template(self, template_id: str) -> bool:
-        """False when there was no such template."""
+    async def delete_template(self, user_id: str, template_id: str) -> bool:
+        """False when the account has no such template."""
 
     async def lead_facets(self, user_id: str) -> tuple[list[str], list[Platform]]:
         """Countries and platforms actually present, for the filter menus."""
@@ -127,6 +133,45 @@ class Repository(Protocol):
     async def get_job(self, job_id: str) -> Job | None: ...
 
     async def save_job(self, job: Job) -> None: ...
+
+    async def touch_jobs(self, instance_id: str, job_ids: list[str]) -> None:
+        """The heartbeat: these jobs are alive in this process, now."""
+
+    async def stale_jobs(self, before: datetime) -> list[Job]:
+        """Queued or running jobs with no sign of life since `before`."""
+
+    # -------------------------------------------------------------- spending
+    async def start_search(
+        self, search: Search, *, reservation_eur: float, policy: SpendPolicy
+    ) -> tuple[Search, bool]:
+        """
+        Store a new search and reserve its quoted ceiling, in one locked
+        transaction that first checks the limits on running searches and money
+        (`SpendLimitError`). A search with the same idempotency key from the same
+        account is returned instead, with False: nothing new was started.
+        """
+
+    async def charge(
+        self,
+        user_id: str,
+        workspace_id: str,
+        kind: SpendKind,
+        amount_eur: float,
+        policy: SpendPolicy,
+    ) -> None:
+        """Record a paid call outside a search, after checking the caps it counts against."""
+
+    async def settle_search_spend(self, search_id: str, amount_eur: float | None) -> int:
+        """
+        Close the search's reservation at what it measured; None closes it at the
+        reservation itself, for a run whose measurement may be incomplete.
+        """
+
+    async def unsettled_searches(self, before: datetime) -> list[str]:
+        """Searches no longer running whose reservation, made before `before`, is still open."""
+
+    async def spent(self, *, user_id: str | None = None, since: datetime | None = None) -> float:
+        """What the ledger counts against caps, optionally for one account and since a time."""
 
     # --------------------------------------------------------- scrape cache
     async def get_scrape(self, canonical_url: str) -> ScrapeRecord | None:
@@ -145,5 +190,13 @@ class Repository(Protocol):
     async def ping(self) -> bool:
         """Whether the store answers — reported by `GET /health`."""
 
-    async def ensure_owner(self, user_id: str) -> None:
-        """Create the workspace owner's row if it does not exist yet."""
+    async def ensure_owner(self, user_id: str, workspace_id: str = "ws_local") -> None:
+        """Create the development owner's row if it does not exist yet."""
+
+    async def resolve_identity(
+        self, provider: str, workspace_id: str, subject: str, email: str | None
+    ) -> str:
+        """
+        The account behind this identity, created on first sight. Never looked up
+        by email: an unknown (provider, workspace, subject) is a new account.
+        """

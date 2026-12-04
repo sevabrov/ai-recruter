@@ -77,8 +77,12 @@ export class ApiSearchService implements SearchService {
     });
   }
 
-  create(input: CreateSearchInput) {
-    return request<CreateSearchResponse>("/searches", { method: "POST", body: input });
+  create(input: CreateSearchInput, idempotencyKey?: string) {
+    return request<CreateSearchResponse>("/searches", {
+      method: "POST",
+      body: input,
+      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+    });
   }
 
   cancel(id: string) {

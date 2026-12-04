@@ -39,7 +39,8 @@ class JobsOut(CamelModel):
 async def list_jobs(container: ContainerDep, user_id: UserDep) -> JobsOut:
     jobs = await container.repository.list_jobs(user_id)
     return JobsOut(
-        running=container.jobs.running,
+        # The caller's own: how busy the server is overall is nobody else's business.
+        running=sum(1 for job in jobs if job.status is JobStatus.RUNNING),
         items=[JobOut.model_validate(job) for job in jobs],
     )
 

@@ -4,10 +4,11 @@ Composition root and request dependencies.
 Everything is built once at startup and hung off `app.state`, so handlers stay
 thin and tests can construct the same container without a running server.
 
-`current_user_id` is the authentication seam (spec §55). Until Phase 8 there is
-one owner, but every service call already takes a `user_id` and every lookup
-is scoped by it — so adding real accounts means replacing this one function, not
-auditing every query.
+`current_principal` is the authentication seam (spec §55): every endpoint but
+`/health` depends on it, and every service call takes the account it returns —
+so a lookup is always scoped to the caller. See `core/auth.py` for who can be a
+principal, and `tests/test_auth.py` for the guarantee that no route is reachable
+without one.
 """
 
 from dataclasses import dataclass
@@ -16,7 +17,15 @@ from typing import Annotated
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.core.auth import (
+    DEV_PROVIDER,
+    Principal,
+    bearer_token,
+    ensure_allowed,
+    verify_assistant_token,
+)
 from app.core.config import Settings, get_settings
+from app.core.errors import AuthenticationError
 from app.db.bootstrap import upgrade_schema_async
 from app.db.engine import create_engine, create_session_factory
 from app.db.postgres import PostgresRepository
@@ -43,6 +52,7 @@ from app.services.search.pipeline import SearchPipeline
 from app.services.search.providers.base import SearchProvider
 from app.services.search.query_generator import TemplateQueryGenerator
 from app.services.search.search_service import SearchService
+from app.services.spend.spend_service import SpendService
 from app.workers.job_service import JobService
 
 
@@ -65,6 +75,7 @@ class Container:
     outreach: OutreachService
     templates: TemplateService
     dashboard: DashboardService
+    spend: SpendService
 
 
 def build_container(
@@ -115,8 +126,9 @@ def build_container(
             post_reader=post_reader,
         )
 
-    jobs = JobService(repository, pipeline_factory)
-    searches = SearchService(repository, jobs)
+    spend = SpendService(repository, settings)
+    jobs = JobService(repository, pipeline_factory, spend, settings)
+    searches = SearchService(repository, jobs, spend)
     leads = LeadService(repository)
 
     return Container(
@@ -133,18 +145,25 @@ def build_container(
         outreach=OutreachService(build_outreach_writer(settings)),
         templates=TemplateService(repository),
         dashboard=DashboardService(searches, leads),
+        spend=spend,
     )
 
 
 async def open_container(
     settings: Settings | None = None, catalogue: list[Lead] | None = None
 ) -> Container:
-    """Build it, bring the schema up to date and make sure the owner row exists."""
+    """
+    Build it, bring the schema up to date, make sure the development owner exists
+    when there is one, and close whatever a crashed process left running.
+    """
     container = build_container(settings, catalogue)
-    if container.settings.run_migrations_on_startup:
-        await upgrade_schema_async(container.settings.database_url)
-    await container.repository.ensure_owner(container.settings.dev_user_id)
+    settings = container.settings
+    if settings.run_migrations_on_startup:
+        await upgrade_schema_async(settings.database_url)
+    if settings.auth_mode == "dev":
+        await container.repository.ensure_owner(settings.dev_user_id, settings.dev_workspace_id)
     await container.leads.link_people()
+    await container.jobs.start()
     return container
 
 
@@ -164,9 +183,51 @@ def get_container(request: Request) -> Container:
     return request.app.state.container
 
 
-def current_user_id(container: Annotated[Container, Depends(get_container)]) -> str:
-    return container.settings.dev_user_id
+async def current_principal(
+    request: Request, container: Annotated[Container, Depends(get_container)]
+) -> Principal:
+    """
+    The caller, or a refusal. Fails closed: a token that is present is verified
+    and its failure is final; only a request with *no* token, in `AUTH_MODE=dev`,
+    is the development owner.
+    """
+    cached = getattr(request.state, "principal", None)
+    if cached is not None:
+        return cached
+
+    settings = container.settings
+    header = request.headers.get("authorization")
+    if header is not None:
+        claims = verify_assistant_token(bearer_token(header), settings)
+        user_id = await container.repository.resolve_identity(
+            claims.issuer, claims.workspace_id, claims.subject, claims.email
+        )
+        principal = Principal(
+            user_id=user_id,
+            workspace_id=claims.workspace_id,
+            provider=claims.issuer,
+            subject=claims.subject,
+            email=claims.email,
+        )
+    elif settings.auth_mode == "dev":
+        principal = Principal(
+            user_id=settings.dev_user_id,
+            workspace_id=settings.dev_workspace_id,
+            provider=DEV_PROVIDER,
+            subject=settings.dev_user_id,
+        )
+    else:
+        raise AuthenticationError("Authentication required")
+
+    ensure_allowed(principal, settings)
+    request.state.principal = principal
+    return principal
+
+
+def current_user_id(principal: Annotated[Principal, Depends(current_principal)]) -> str:
+    return principal.user_id
 
 
 ContainerDep = Annotated[Container, Depends(get_container)]
+PrincipalDep = Annotated[Principal, Depends(current_principal)]
 UserDep = Annotated[str, Depends(current_user_id)]

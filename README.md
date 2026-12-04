@@ -24,7 +24,8 @@ ai-recruiter/
 ├── backend/                FastAPI · SQLAlchemy · Alembic · pytest — API, pipeline, schema
 ├── docker-compose.yml      backend + PostgreSQL 17 + Redis 7 + Adminer (nothing on the host)
 ├── infra/postgres/init/    extensions created on first container start
-└── .env.example            server-side config: DB, Redis, provider keys, limits
+├── .env.example            server-side config: DB, Redis, provider keys, limits
+└── docs/configuration.md   every variable: default, purpose, local vs. server
 ```
 
 Redis is running-ready but unused: Phase 7 moves jobs onto it.
@@ -397,13 +398,27 @@ MIHI / Spain brief from the spec, which is the fastest way to walk the whole flo
   page says and the scoring is real and deterministic, but nothing weighs context,
   irony or negation yet. A model reading the profile is Phase 6.
 * **Jobs run inside the API process** as asyncio tasks. Concurrent searches do not
-  block each other and the job records are persisted, but a restart cannot resume a
-  job in the middle of a stage — it re-queues the whole search — and they cannot
-  scale across machines. Phase 7 moves them to Celery + Redis.
+  block each other and the job records are persisted. A search a restart interrupted
+  is **not** run again: re-running would pay for it twice, so it is marked failed
+  ("Interrupted…") and its spending reservation is counted in full; start it again
+  if needed. A running job writes a heartbeat, so a second process never mistakes
+  another's live job for a dead one. Phase 7 moves jobs to Celery + Redis.
 * **The dashboard has no trend.** Tiles and charts are counted from your own
   searches and leads, but no earlier period is stored, so the tiles show no change.
-* **No authentication.** Every request is attributed to one owner row, though
-  every query is already scoped by `user_id`. Phase 8.
+* **Sign-in is the AI assistant's.** With `AUTH_MODE=required` every endpoint but
+  `/health` needs a short-lived token the assistant signs per request (HS256); an
+  account is (issuer, workspace, subject), never matched by email, and its searches,
+  leads, notes and templates are private to it. `AUTH_MODE=dev` (local only) makes a
+  request *without* a token the development owner; a bad token is refused in both.
+  Standalone sign-in (Google OIDC) is still to come.
+* **Money is capped.** A paid search starts only with its price ceiling confirmed,
+  reserves that ceiling against per-account, per-workspace and service-wide caps
+  (per day and per month), and is settled at what it measured. Paid model calls
+  outside a search — reading a brief, drafting a message — are charged too. The
+  number of searches running at once is limited the same three ways, and an
+  `Idempotency-Key` makes a retried start return the search it already started.
+  Staging and production refuse to start with any development setting; see
+  `deploy/`.
 * **Outreach drafts are written by the model when `OPENAI_API_KEY` is set**, in one of
   the interface's three languages (the app's own by default); switching language
   translates the text in the box, edits included. Without a key, or when the call

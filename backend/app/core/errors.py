@@ -43,6 +43,41 @@ class ConflictError(AppError):
     code = "conflict"
 
 
+class AuthenticationError(AppError):
+    """No credentials, or credentials that did not check out. Never says which."""
+
+    status_code = 401
+    code = "unauthorized"
+
+
+class AccessDeniedError(AppError):
+    """A valid identity that is not let in: the pilot's allow-list does not name it."""
+
+    status_code = 403
+    code = "recruiter_access_denied"
+
+
+class CostConfirmationRequired(AppError):
+    """
+    A paid search was started without the caller confirming its price ceiling,
+    or with a confirmation below the current quote.
+    """
+
+    status_code = 409
+    code = "cost_confirmation_required"
+
+
+class SpendLimitError(AppError):
+    """A spending cap or a limit on searches running at once would be exceeded."""
+
+    status_code = 429
+    code = "spend_cap_reached"
+
+
+class TooManyActiveSearchesError(SpendLimitError):
+    code = "too_many_active_searches"
+
+
 class ProviderError(AppError):
     """
     An external provider failed. The default is *not* retryable: a query the

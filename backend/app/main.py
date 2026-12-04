@@ -19,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import dashboard, health, jobs, leads, searches, sources, templates
 from app.api.deps import close_container, open_container
-from app.core.config import Settings, get_settings
+from app.core.config import Settings, ensure_safe, get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging, get_logger
 from app.models.lead import Lead
@@ -34,27 +34,21 @@ async def lifespan(app: FastAPI):
 
     container = await open_container(settings, app.state.catalogue)
     app.state.container = container
-    log.info("api_started", extra={"phase": settings.phase, "storage": "postgres"})
-
-    if settings.resume_running_searches:
-        await _resume_interrupted(container)
+    log.info(
+        "api_started",
+        extra={
+            "phase": settings.phase,
+            "storage": "postgres",
+            "environment": settings.environment,
+            "auth_mode": settings.auth_mode,
+            "instance_id": container.jobs.instance_id,
+        },
+    )
 
     yield
 
     await close_container(container)
     log.info("api_stopped")
-
-
-async def _resume_interrupted(container) -> None:
-    """
-    Now that searches are persisted this matters for real: a search interrupted by
-    a restart is stored mid-flight, and re-queueing it is what a worker pool does on
-    boot — nothing should sit frozen at 58%.
-    """
-    for search in await container.repository.list_searches(container.settings.dev_user_id):
-        if search.is_running:
-            await container.jobs.enqueue_search(search)
-            log.info("search_resumed", extra={"search_id": search.id})
 
 
 def create_app(settings: Settings | None = None, catalogue: list[Lead] | None = None) -> FastAPI:
@@ -63,11 +57,16 @@ def create_app(settings: Settings | None = None, catalogue: list[Lead] | None = 
     so the offline stand-ins have someone to find in tests. The app passes neither.
     """
     settings = settings or get_settings()
+    ensure_safe(settings)
     app = FastAPI(
         title="AI Recruiter API",
         version=settings.version,
         summary="Lead discovery across the public web",
         lifespan=lifespan,
+        # The schema maps every endpoint; shared environments do not publish it.
+        docs_url="/docs" if settings.expose_docs else None,
+        redoc_url="/redoc" if settings.expose_docs else None,
+        openapi_url="/openapi.json" if settings.expose_docs else None,
     )
     app.state.settings = settings
     app.state.catalogue = catalogue

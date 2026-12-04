@@ -7,8 +7,19 @@ process environment, which docker compose fills from the repository-root `.env`.
 """
 
 from functools import lru_cache
+from typing import Literal
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.models.common import DEV_WORKSPACE_ID
+
+#: Environments where the service is reachable by someone other than its developer.
+#: `Settings` refuses to start in one of them with a development-only setting.
+SHARED_ENVIRONMENTS = ("staging", "production")
+
+#: A shorter HMAC key can be brute-forced offline from a single captured token.
+MIN_JWT_SECRET_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -29,9 +40,39 @@ class Settings(BaseSettings):
     # explicit — a wildcard is invalid together with allow_credentials.
     cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
 
-    # Until Phase 8 introduces real accounts every request is attributed to this
-    # single owner. The ownership check in api/deps.py already runs against it.
+    #: Where this process runs. `staging` and `production` turn every check in
+    #: `Settings.unsafe_settings` into a refusal to start.
+    environment: Literal["local", "test", "staging", "production"] = "local"
+    #: Serve /docs, /redoc and /openapi.json. Off outside development: the schema is
+    #: a map of every endpoint, and nobody but the AI assistant has to read it there.
+    expose_docs: bool = True
+
+    # ------------------------------------------------------------- identity
+    #: `dev` — a request without a token is the single development owner below.
+    #: `required` — a request without a valid token is refused (401).
+    #: A token that is present but invalid is refused in *both* modes: nothing ever
+    #: falls back to the development owner because a signature did not check out.
+    auth_mode: Literal["dev", "required"] = "dev"
+    #: The development owner, used only in `AUTH_MODE=dev` for requests with no token.
     dev_user_id: str = "user_demo"
+    dev_workspace_id: str = DEV_WORKSPACE_ID
+    #: The HMAC key the AI assistant signs its short-lived tokens with (HS256).
+    #: Empty: no token can be valid, so every token is refused.
+    assistant_jwt_secret: SecretStr = SecretStr("")
+    #: The `iss` the assistant puts in its tokens; also the identity provider name.
+    assistant_jwt_issuer: str = "ai-assistant"
+    #: The `aud` a token must be addressed to, so one minted for another service
+    #: cannot be replayed here.
+    jwt_audience: str = "ai-recruiter"
+    #: The longest `exp - iat` accepted. The assistant mints a token per request.
+    jwt_max_lifetime_seconds: int = 300
+    #: Clock skew tolerated between the assistant and this server.
+    jwt_leeway_seconds: int = 10
+    #: The pilot's allow-list. Empty lists let everyone in — allowed only locally;
+    #: `staging` and `production` refuse to start without one of them filled in.
+    #: A principal is let in when its workspace OR its subject is listed.
+    access_allowed_workspaces: list[str] = []
+    access_allowed_subjects: list[str] = []
 
     # ------------------------------------------------------------ persistence
     # The default is the host-side URL, so `uvicorn app.main:app` on a laptop finds
@@ -222,9 +263,98 @@ class Settings(BaseSettings):
     # (see api/deps.py). Set to 0 for an instant fixture run.
     pipeline_step_delay_ms: int = 250
 
-    # A search left mid-flight by a restart is re-queued at startup instead of
-    # sitting frozen. Tests turn this off to keep their fixtures still.
-    resume_running_searches: bool = True
+    # ------------------------------------------------- spending (per account)
+    #: Ceilings on money spent, in EUR, per UTC day and per UTC calendar month, for
+    #: one account, one workspace and the whole service. A search reserves its
+    #: quoted ceiling before it starts; paid model calls outside a search (reading a
+    #: brief, drafting a message) are charged as they happen. 0 = no cap, which only
+    #: `local` and `test` accept.
+    spend_cap_user_daily_eur: float = 5.0
+    spend_cap_user_monthly_eur: float = 50.0
+    spend_cap_workspace_daily_eur: float = 20.0
+    spend_cap_workspace_monthly_eur: float = 200.0
+    spend_cap_system_daily_eur: float = 50.0
+    spend_cap_system_monthly_eur: float = 500.0
+    #: Searches running at once. 0 = unlimited (local and test only).
+    max_active_searches_per_user: int = 2
+    max_active_searches_per_workspace: int = 4
+    max_active_searches_system: int = 8
+    #: What one paid model call outside a search is charged, as a ceiling: there is
+    #: no token count to bill from. gpt-4.1 reading a 4 000-character brief, or
+    #: writing one message, stays well under both.
+    cost_per_brief_parse_eur: float = 0.02
+    cost_per_outreach_eur: float = 0.03
+
+    # ------------------------------------------------- background job safety
+    #: A running job writes a heartbeat this often…
+    job_heartbeat_seconds: float = 10.0
+    #: …and one silent for longer is taken to be dead: its process was killed.
+    job_stale_after_seconds: float = 60.0
+    #: How often a live process looks for jobs that died elsewhere.
+    job_recovery_interval_seconds: float = 30.0
+    #: Mark searches a crash left mid-flight as failed, and settle what they had
+    #: reserved. They are never run again by themselves: a re-run would pay for the
+    #: same queries, pages and judgements a second time. Tests turn this off to
+    #: keep their fixtures still.
+    recover_interrupted_searches: bool = True
+
+    def unsafe_settings(self) -> list[str]:
+        """
+        What makes this configuration unfit for a shared environment; empty when
+        it is fit, and always empty locally. `create_app` refuses to start on any.
+
+        A misconfigured staging that starts anyway is a public API spending real
+        money for anyone who finds it, so every problem is listed and none is
+        tolerated. Checked here rather than in a validator on purpose: a pydantic
+        validation error prints the raw input — provider keys included — to the log.
+        """
+        if self.environment not in SHARED_ENVIRONMENTS:
+            return []
+        problems: list[str] = []
+        if self.auth_mode != "required":
+            problems.append("AUTH_MODE must be 'required'")
+        if len(self.assistant_jwt_secret.get_secret_value()) < MIN_JWT_SECRET_LENGTH:
+            problems.append(
+                f"ASSISTANT_JWT_SECRET must be at least {MIN_JWT_SECRET_LENGTH} characters"
+            )
+        if self.debug:
+            problems.append("DEBUG must be false")
+        if self.expose_docs:
+            problems.append("EXPOSE_DOCS must be false")
+        if "*" in self.cors_origins:
+            problems.append("CORS_ORIGINS must list origins, not '*'")
+        if not (self.access_allowed_workspaces or self.access_allowed_subjects):
+            problems.append("ACCESS_ALLOWED_WORKSPACES or ACCESS_ALLOWED_SUBJECTS must be set")
+        for name in (
+            "spend_cap_user_daily_eur",
+            "spend_cap_user_monthly_eur",
+            "spend_cap_workspace_daily_eur",
+            "spend_cap_workspace_monthly_eur",
+            "spend_cap_system_daily_eur",
+            "spend_cap_system_monthly_eur",
+            "max_active_searches_per_user",
+            "max_active_searches_per_workspace",
+            "max_active_searches_system",
+            # A quote is a ceiling only while every budget it is made of has one.
+            "max_pages_per_search",
+            "max_queries_per_search",
+            "max_judgements_per_search",
+        ):
+            if getattr(self, name) <= 0:
+                problems.append(f"{name.upper()} must be greater than 0")
+        return problems
+
+
+class UnsafeConfiguration(RuntimeError):
+    """A shared environment configured with a development setting. Never starts."""
+
+
+def ensure_safe(settings: Settings) -> None:
+    problems = settings.unsafe_settings()
+    if problems:
+        raise UnsafeConfiguration(
+            f"Unsafe configuration for ENVIRONMENT={settings.environment}: " + "; ".join(problems)
+        )
 
 
 @lru_cache

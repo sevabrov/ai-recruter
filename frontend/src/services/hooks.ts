@@ -176,7 +176,8 @@ export function useParseBrief() {
 export function useCreateSearch() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: CreateSearchInput) => services.searches.create(input),
+    mutationFn: ({ idempotencyKey, ...input }: CreateSearchInput & { idempotencyKey?: string }) =>
+      services.searches.create(input, idempotencyKey),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.searches });
       queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });

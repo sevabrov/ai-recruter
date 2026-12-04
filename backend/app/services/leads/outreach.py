@@ -73,6 +73,11 @@ class OutreachService:
     def writer_name(self) -> str:
         return self._writer.name
 
+    @property
+    def paid(self) -> bool:
+        """Whether drafting calls a paid model (and is charged for)."""
+        return self._writer is not self._templates
+
     async def draft(
         self,
         lead: Lead,

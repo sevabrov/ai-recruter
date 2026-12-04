@@ -14,12 +14,16 @@ Search endpoints (spec §57).
 which is what the TypeScript contract's `field?:` means.
 """
 
-from fastapi import APIRouter, Query, status
+from typing import Annotated
 
-from app.api.deps import ContainerDep, UserDep
+from fastapi import APIRouter, Header, Query, status
+
+from app.api.deps import Container, ContainerDep, PrincipalDep, UserDep
 from app.api.params import LeadFiltersDep
+from app.core.errors import CostConfirmationRequired
 from app.models.rejection import UNSEEN_REASONS, RejectionReason
 from app.models.search import SearchCriteria
+from app.models.spend import SpendKind
 from app.schemas.common import Paginated
 from app.schemas.lead import LeadOut
 from app.schemas.search import (
@@ -39,7 +43,13 @@ from app.schemas.search import (
 )
 from app.services.adapters import use_browser_reading, use_llm_signals, use_page_reading
 from app.services.scraping.browser_reader import BROWSER_SOURCES
-from app.services.search.estimate import estimate
+from app.services.search.estimate import SearchEstimate, estimate
+
+#: A client-chosen key per attempt to start a search. Printable, no spaces.
+IDEMPOTENCY_KEY = r"^[A-Za-z0-9._:\-]{8,128}$"
+
+#: A confirmation may be rounded the way the screen showed it, never more.
+CONFIRMATION_TOLERANCE_EUR = 0.005
 
 router = APIRouter(prefix="/searches", tags=["searches"])
 
@@ -53,22 +63,59 @@ router = APIRouter(prefix="/searches", tags=["searches"])
 async def create_search(
     payload: CreateSearchIn,
     container: ContainerDep,
-    user_id: UserDep,
+    principal: PrincipalDep,
+    idempotency_key: Annotated[
+        str | None, Header(alias="Idempotency-Key", pattern=IDEMPOTENCY_KEY)
+    ] = None,
 ) -> CreateSearchResponse:
+    """
+    Start a search — and only one, and only at a price the caller accepted.
+
+    * **Confirmation.** A search that may cost anything needs
+      `confirmedMaxCostEur` at least as high as the server's own quote for these
+      criteria; otherwise 409 `cost_confirmation_required` carries the quote.
+    * **Limits.** Its ceiling is reserved against the spending caps, after the
+      limits on searches running at once; either refusal is a 429.
+    * **Repeats.** The same `Idempotency-Key` again returns the first search.
+    """
     criteria = SearchCriteria(**payload.to_criteria_kwargs())
-    search = await container.searches.create(user_id, payload.name, criteria)
+    quote = _quote(criteria, container)
+    confirmed = payload.confirmed_max_cost_eur
+    if quote.max_cost_eur > 0 and (
+        confirmed is None or confirmed + CONFIRMATION_TOLERANCE_EUR < quote.max_cost_eur
+    ):
+        raise CostConfirmationRequired(
+            "Confirm the most this search may cost before starting it",
+            maxCostEur=quote.max_cost_eur,
+            expectedCostEur=quote.expected_cost_eur,
+        )
+    search = await container.searches.create(
+        principal.user_id,
+        payload.name,
+        criteria,
+        workspace_id=principal.workspace_id,
+        reservation_eur=quote.max_cost_eur,
+        idempotency_key=idempotency_key,
+    )
     return CreateSearchResponse(search_id=search.id, status=search.status)
 
 
 @router.post("/parse", response_model=ParseBriefOut)
-async def parse_brief(payload: ParseBriefIn, container: ContainerDep) -> ParseBriefOut:
+async def parse_brief(
+    payload: ParseBriefIn, container: ContainerDep, principal: PrincipalDep
+) -> ParseBriefOut:
     """
     The client's description of a search, read into criteria.
 
     Nothing is created and nothing is searched: this fills in the review screen,
     where the client sees what was understood and is asked for what was not.
     Never fails for want of a model — the rules read what they can instead.
+    With a model it is a paid call, charged against the caps before it is made.
     """
+    if container.brief_parser.paid:
+        await container.spend.charge(
+            principal, SpendKind.BRIEF_PARSE, container.settings.cost_per_brief_parse_eur
+        )
     parsed = await container.brief_parser.parse(payload.text, payload.locale)
     return ParseBriefOut(
         name=parsed.name,
@@ -78,7 +125,9 @@ async def parse_brief(payload: ParseBriefIn, container: ContainerDep) -> ParseBr
 
 
 @router.post("/estimate", response_model=EstimateOut)
-async def estimate_search(payload: EstimateIn, container: ContainerDep) -> EstimateOut:
+async def estimate_search(
+    payload: EstimateIn, container: ContainerDep, _user_id: UserDep
+) -> EstimateOut:
     """
     What this search would cost, and the exact queries it would run.
 
@@ -88,16 +137,8 @@ async def estimate_search(payload: EstimateIn, container: ContainerDep) -> Estim
     cost. The queries come from the generator the worker uses, so the preview
     cannot drift from the run the way a re-implementation in the browser did.
     """
-    settings = container.settings
     criteria = SearchCriteria.model_validate(payload.criteria.model_dump())
-    quote = estimate(
-        criteria,
-        settings,
-        generator=container.query_generator,
-        reads_pages=use_page_reading(settings),
-        paid_detector=use_llm_signals(settings),
-        free_sources=BROWSER_SOURCES if use_browser_reading(settings) else frozenset(),
-    )
+    quote = _quote(criteria, container)
     return EstimateOut(
         queries=[
             QueryPreviewOut(query=plan.query, language=plan.language, country=plan.country)
@@ -184,3 +225,20 @@ async def search_rejected(
 @router.post("/{search_id}/cancel", response_model=SearchOut, response_model_exclude_none=True)
 async def cancel_search(search_id: str, container: ContainerDep, user_id: UserDep) -> SearchOut:
     return SearchOut.model_validate(await container.searches.cancel(user_id, search_id))
+
+
+def _quote(criteria: SearchCriteria, container: Container) -> SearchEstimate:
+    """
+    The price ceiling for these criteria with what is plugged in right now. One
+    function for the wizard's quote and for the reservation a start makes, so the
+    two cannot disagree.
+    """
+    settings = container.settings
+    return estimate(
+        criteria,
+        settings,
+        generator=container.query_generator,
+        reads_pages=use_page_reading(settings),
+        paid_detector=use_llm_signals(settings),
+        free_sources=BROWSER_SOURCES if use_browser_reading(settings) else frozenset(),
+    )

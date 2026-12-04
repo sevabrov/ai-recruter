@@ -3,8 +3,9 @@ The team's message templates: kept, listed, changed, removed.
 
 A template is stored with its placeholders in their canonical spelling, whatever
 language they were typed in, so filling one never depends on who wrote it.
-Templates belong to the workspace, not to a user: until there are accounts there
-is nobody else to share them with, and once there are, the team shares them.
+Templates are private to the account that wrote them: every method takes the
+account, and another account's template is indistinguishable from a missing one.
+Sharing with the rest of the workspace is a later, deliberate decision.
 """
 
 import uuid
@@ -24,17 +25,21 @@ class TemplateService:
     def __init__(self, repo: Repository) -> None:
         self.repo = repo
 
-    async def list(self) -> list[OutreachTemplate]:
-        return await self.repo.list_templates()
+    async def list(self, user_id: str) -> list[OutreachTemplate]:
+        return await self.repo.list_templates(user_id)
 
-    async def get(self, template_id: str) -> OutreachTemplate:
-        template = await self.repo.get_template(template_id)
+    async def find(self, user_id: str, template_id: str) -> OutreachTemplate | None:
+        return await self.repo.get_template(user_id, template_id)
+
+    async def get(self, user_id: str, template_id: str) -> OutreachTemplate:
+        template = await self.repo.get_template(user_id, template_id)
         if template is None:
             raise NotFoundError(f"Template {template_id} not found", template_id=template_id)
         return template
 
     async def create(
         self,
+        user_id: str,
         *,
         name: str,
         language: OutreachLanguage,
@@ -45,6 +50,7 @@ class TemplateService:
     ) -> OutreachTemplate:
         template = OutreachTemplate(
             id=f"tpl_{uuid.uuid4().hex[:12]}",
+            user_id=user_id,
             name=name.strip(),
             language=language,
             subject=_text(subject),
@@ -57,6 +63,7 @@ class TemplateService:
 
     async def update(
         self,
+        user_id: str,
         template_id: str,
         *,
         name: str | None = None,
@@ -66,7 +73,7 @@ class TemplateService:
         invite_note: str | None | object = UNSET,
         is_default: bool | None = None,
     ) -> OutreachTemplate:
-        current = await self.get(template_id)
+        current = await self.get(user_id, template_id)
         changes: dict[str, object] = {"updated_at": datetime.now(UTC)}
         if name is not None:
             changes["name"] = name.strip()
@@ -84,8 +91,8 @@ class TemplateService:
         await self.repo.save_template(template)
         return template
 
-    async def delete(self, template_id: str) -> None:
-        if not await self.repo.delete_template(template_id):
+    async def delete(self, user_id: str, template_id: str) -> None:
+        if not await self.repo.delete_template(user_id, template_id):
             raise NotFoundError(f"Template {template_id} not found", template_id=template_id)
 
 

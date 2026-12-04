@@ -907,6 +907,34 @@
       "parsing": "Reading…",
       "tooShort": "Describe it in a bit more detail - at least one sentence.",
       "failed": "Could not read the description. Please try again."
+    },
+    "startFailed": "The search could not be started. Try again.",
+    "confirm": {
+      "title": "Start this search?",
+      "description": "This search uses paid services. It will never spend more than the amount below.",
+      "changed": "The price changed since the review screen was shown. Please check the new amount.",
+      "ceiling": "At most",
+      "expected": "Usually",
+      "note": "The amount counts against your spending limits while the search runs; what it actually spent is counted once it ends.",
+      "start": "Start for up to {amount}"
+    },
+    "limits": {
+      "spendTitle": "Spending limit reached",
+      "spend": {
+        "user": "Your limit for this {period} ({cap}) would be exceeded. Try again later or ask for a higher limit.",
+        "workspace": "Your workspace's limit for this {period} ({cap}) would be exceeded.",
+        "system": "The service's limit for this {period} is reached. Try again later."
+      },
+      "period": {
+        "day": "day",
+        "month": "month"
+      },
+      "activeTitle": "Too many searches running",
+      "active": {
+        "user": "You can run up to {limit} searches at once. Wait for one to finish.",
+        "workspace": "Your workspace can run up to {limit} searches at once. Wait for one to finish.",
+        "system": "The service is busy with other searches. Try again in a few minutes."
+      }
     }
   },
   "settings": {

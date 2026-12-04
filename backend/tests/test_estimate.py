@@ -19,6 +19,7 @@ from app.core.config import Settings
 from app.models.search import SearchCriteria
 from app.services.search.estimate import estimate, page_budget_for
 from app.services.search.query_generator import TemplateQueryGenerator
+from tests.conftest import confirmed_start
 
 pytestmark = pytest.mark.anyio
 
@@ -265,17 +266,15 @@ def test_the_wizard_can_price_a_search_without_creating_one(client):
 
 
 def test_the_search_is_created_with_the_target_the_client_chose(client):
-    response = client.post(
-        "/searches",
-        json={
-            "name": "Ten leads please",
-            "criteria": {
-                "keywords": ["network marketing"],
-                "location": {"country": "Spain"},
-                "sources": ["instagram_public"],
-                "targetLeads": 10,
-                "requireLocation": False,
-            },
+    response = confirmed_start(
+        client,
+        "Ten leads please",
+        {
+            "keywords": ["network marketing"],
+            "location": {"country": "Spain"},
+            "sources": ["instagram_public"],
+            "targetLeads": 10,
+            "requireLocation": False,
         },
     )
 

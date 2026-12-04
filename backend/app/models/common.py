@@ -10,6 +10,10 @@ from enum import StrEnum
 
 from pydantic import BaseModel
 
+#: The workspace of the development owner (`AUTH_MODE=dev`) and of every row
+#: stored before workspaces existed.
+DEV_WORKSPACE_ID = "ws_local"
+
 
 class SearchStatus(StrEnum):
     DRAFT = "draft"

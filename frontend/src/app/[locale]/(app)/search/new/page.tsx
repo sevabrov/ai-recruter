@@ -13,7 +13,10 @@ import { useToast } from "@/components/ui/toast";
 import { BRIEF_MIN, StepBrief } from "@/components/search/wizard/step-brief";
 import { StepReview } from "@/components/search/wizard/step-review";
 import { WizardSteps } from "@/components/search/wizard/steps";
-import { useCreateSearch, useParseBrief } from "@/services/hooks";
+import { useNumbers } from "@/lib/format";
+import { ApiError, apiErrorCode } from "@/services/api/http";
+import { useCreateSearch, useParseBrief, useSearchEstimate } from "@/services/hooks";
+import type { StartRefusal } from "@/services/types";
 import { BLOCKING_GAPS, criteriaGaps, useWizardStore } from "@/store/wizard-store";
 
 export default function NewSearchPage() {
@@ -36,6 +39,18 @@ export default function NewSearchPage() {
   } = useWizardStore();
   const parseBrief = useParseBrief();
   const createSearch = useCreateSearch();
+  const estimate = useSearchEstimate(criteria, step === 2);
+  const { eur } = useNumbers();
+  // The price the user is asked to accept before a paid search starts. `changed`:
+  // the server quoted more than the screen showed, so the dialog says so.
+  const [confirming, setConfirming] = useState<{
+    maxCostEur: number;
+    expectedCostEur?: number;
+    changed?: boolean;
+  } | null>(null);
+  // One key per attempt to start: a retry after a lost response returns the
+  // search the first request made instead of starting (and paying for) another.
+  const attempt = useRef<string | null>(null);
 
   // The draft is kept in sessionStorage so a refresh mid-flow keeps the input -
   // which also meant the next "New search" opened on whatever was here last. Two
@@ -83,12 +98,69 @@ export default function NewSearchPage() {
       });
       return;
     }
-    const { searchId } = await createSearch.mutateAsync({
-      name: name.trim() || t("untitled"),
-      criteria: { ...criteria, brief },
-    });
-    started.current = true;
-    router.push(`/search/${searchId}/progress`);
+    const ceiling = estimate.data?.maxCostEur ?? 0;
+    if (ceiling > 0) {
+      setConfirming({ maxCostEur: ceiling, expectedCostEur: estimate.data?.expectedCostEur });
+      return;
+    }
+    // Free, or the price is not known yet: the server asks for a confirmation
+    // itself when the search costs anything (409), and the dialog opens then.
+    await launch(undefined);
+  };
+
+  const launch = async (confirmedMaxCostEur: number | undefined) => {
+    attempt.current ??= newAttemptKey();
+    try {
+      const { searchId } = await createSearch.mutateAsync({
+        name: name.trim() || t("untitled"),
+        criteria: { ...criteria, brief },
+        confirmedMaxCostEur,
+        idempotencyKey: attempt.current,
+      });
+      attempt.current = null;
+      setConfirming(null);
+      started.current = true;
+      router.push(`/search/${searchId}/progress`);
+    } catch (error) {
+      // No answer at all: keep the key, so trying again cannot start a second search.
+      if (!(error instanceof ApiError)) {
+        toast({ title: t("startFailed"), tone: "warn" });
+        return;
+      }
+      // An answer means nothing was started: the next try is a new attempt.
+      attempt.current = null;
+      const refusal = error.detail as Partial<StartRefusal> | undefined;
+      const code = apiErrorCode(error);
+      if (code === "cost_confirmation_required" && refusal?.maxCostEur !== undefined) {
+        setConfirming({
+          maxCostEur: refusal.maxCostEur,
+          expectedCostEur: refusal.expectedCostEur,
+          changed: confirmedMaxCostEur !== undefined,
+        });
+        return;
+      }
+      setConfirming(null);
+      if (code === "spend_cap_reached") {
+        toast({
+          title: t("limits.spendTitle"),
+          description: t(`limits.spend.${refusal?.scope ?? "user"}`, {
+            period: t(`limits.period.${refusal?.period ?? "day"}`),
+            cap: eur(refusal?.capEur ?? 0),
+          }),
+          tone: "warn",
+        });
+      } else if (code === "too_many_active_searches") {
+        toast({
+          title: t("limits.activeTitle"),
+          description: t(`limits.active.${refusal?.scope ?? "user"}`, {
+            limit: refusal?.limit ?? 0,
+          }),
+          tone: "warn",
+        });
+      } else {
+        toast({ title: t("startFailed"), tone: "warn" });
+      }
+    }
   };
 
   return (
@@ -167,6 +239,44 @@ export default function NewSearchPage() {
       ) : null}
 
       <Modal
+        open={confirming !== null}
+        onOpenChange={(open) => (open ? null : setConfirming(null))}
+        title={t("confirm.title")}
+        description={confirming?.changed ? t("confirm.changed") : t("confirm.description")}
+        width="max-w-md"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setConfirming(null)}>
+              {common("cancel")}
+            </Button>
+            <Button
+              variant="primary"
+              data-testid="confirm-start"
+              disabled={createSearch.isPending}
+              onClick={() => confirming && void launch(confirming.maxCostEur)}
+            >
+              <Sparkles />
+              {createSearch.isPending
+                ? t("starting")
+                : t("confirm.start", { amount: eur(confirming?.maxCostEur ?? 0) })}
+            </Button>
+          </>
+        }
+      >
+        <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 text-sm">
+          <dt className="text-fg-muted">{t("confirm.ceiling")}</dt>
+          <dd className="font-semibold tabular-nums">{eur(confirming?.maxCostEur ?? 0)}</dd>
+          {confirming?.expectedCostEur !== undefined ? (
+            <>
+              <dt className="text-fg-muted">{t("confirm.expected")}</dt>
+              <dd className="tabular-nums">≈ {eur(confirming.expectedCostEur)}</dd>
+            </>
+          ) : null}
+        </dl>
+        <p className="mt-3 text-xs text-fg-faint">{t("confirm.note")}</p>
+      </Modal>
+
+      <Modal
         open={leaving.target !== null}
         onOpenChange={(open) => (open ? null : leaving.stay())}
         title={t("leaveRefine.title")}
@@ -190,6 +300,12 @@ export default function NewSearchPage() {
 }
 
 let pendingReset: ReturnType<typeof setTimeout> | undefined;
+
+/** A fresh `Idempotency-Key` (8–128 of `A-Za-z0-9._:-`, as the backend accepts). */
+function newAttemptKey(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  return `start-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
 
 /**
  * Asks before a link takes the client away from an unstarted refine. Every
