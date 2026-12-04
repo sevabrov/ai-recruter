@@ -732,6 +732,11 @@ class ResilientBriefParser:
         self._fallback = fallback or RuleBriefParser()
         self.name = primary.name if primary else self._fallback.name
 
+    @property
+    def paid(self) -> bool:
+        """Whether reading a brief calls a paid model (and is charged for)."""
+        return self._primary is not None
+
     async def parse(self, text: str, locale: str) -> ParsedBrief:
         if self._primary is not None:
             try:

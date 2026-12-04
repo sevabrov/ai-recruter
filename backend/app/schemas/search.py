@@ -260,6 +260,10 @@ class RejectedOut(CamelModel):
 class CreateSearchIn(CamelModel):
     name: str = Field(min_length=1, max_length=200)
     criteria: SearchCriteriaSchema
+    #: The price ceiling the user saw and accepted (`EstimateOut.max_cost_eur`). A
+    #: paid search starts only when this covers the server's own quote; otherwise
+    #: the answer is 409 `cost_confirmation_required` with the quote to show.
+    confirmed_max_cost_eur: float | None = Field(default=None, ge=0)
 
     def to_criteria_kwargs(self) -> dict:
         data = self.criteria.model_dump()

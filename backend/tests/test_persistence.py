@@ -23,7 +23,7 @@ from app.db.bootstrap import upgrade_schema
 from app.db.engine import create_session_factory
 from app.db.tables import Base
 from app.main import create_app
-from tests.conftest import make_settings, run_search, wait_for
+from tests.conftest import make_settings, run_search
 
 #: A port nothing listens on — a database that is simply not there.
 UNREACHABLE = "postgresql+asyncpg://nobody:nothing@127.0.0.1:1/nowhere"
@@ -73,18 +73,57 @@ def test_a_new_install_starts_empty_and_stays_empty(fresh_client, empty_database
         assert second.get("/leads").json()["total"] == 0
 
 
-def test_a_search_interrupted_by_a_restart_is_picked_up_again(client, settings):
+def test_a_search_interrupted_by_a_restart_is_closed_not_run_again(client, settings):
     """
-    A crashed worker leaves a search stored mid-flight. With
-    `resume_running_searches` on — the container's default — the next start re-queues
-    it instead of leaving it frozen at 58% forever.
+    A crashed process leaves a search stored mid-flight, its job "running" with a
+    heartbeat that stopped, and its reservation open. The next start must not run
+    it again — that would pay for its queries, pages and judgements twice — so it
+    fails the search with an explanation, fails the job, and settles the whole
+    reservation (what the run spent last was never written down).
     """
     search_id = run_search(client, name="Interrupted by a restart")["id"]
+    jobs_before = client.get("/jobs").json()["items"]
     # Put it back the way a kill -9 during the extraction stage would leave it.
     asyncio.run(_force_running(settings.database_url, search_id))
 
-    with restart(settings.model_copy(update={"resume_running_searches": True})) as reborn:
-        assert wait_for(reborn, search_id)["status"] == "completed"
+    with restart(settings.model_copy(update={"recover_interrupted_searches": True})) as reborn:
+        search = reborn.get(f"/searches/{search_id}").json()
+        jobs_after = reborn.get("/jobs").json()["items"]
+
+    assert search["status"] == "failed"
+    assert "Interrupted" in search["error"]
+    # Nothing was enqueued again…
+    assert len(jobs_after) == len(jobs_before)
+    job = next(entry for entry in jobs_after if entry["searchId"] == search_id)
+    assert job["status"] == "failed"
+    assert job["attempts"] == 1
+    # …and the reservation was settled in full, not at what the run had measured.
+    assert asyncio.run(_spend_entry(settings.database_url, search_id)) == ("settled", True)
+
+
+def test_a_reservation_left_open_by_a_crash_is_settled_in_full(client, settings):
+    """
+    The process died after the search finished but before its reservation was
+    closed. The next start closes it at the reservation: the caps never undercount.
+    """
+    search_id = run_search(client, name="Finished, then crashed")["id"]
+    asyncio.run(_reopen_reservation(settings.database_url, search_id))
+
+    with restart(settings.model_copy(update={"recover_interrupted_searches": True})) as reborn:
+        assert reborn.get(f"/searches/{search_id}").json()["status"] == "completed"
+
+    assert asyncio.run(_spend_entry(settings.database_url, search_id)) == ("settled", True)
+
+
+def test_a_live_job_of_another_process_is_left_alone(client, settings):
+    """Recovery only takes jobs whose heartbeat stopped: a fresh one is somebody's work."""
+    search_id = run_search(client, name="Running elsewhere")["id"]
+    asyncio.run(_force_running(settings.database_url, search_id, heartbeat_age_seconds=1))
+
+    with restart(settings.model_copy(update={"recover_interrupted_searches": True})) as reborn:
+        search = reborn.get(f"/searches/{search_id}").json()
+
+    assert search["status"] == "extracting"
 
 
 # ---------------------------------------------------------------------- queries
@@ -178,7 +217,10 @@ def _alembic(database_url: str, revision: str) -> None:
     command.downgrade(alembic_config(database_url), revision)
 
 
-async def _force_running(database_url: str, search_id: str) -> None:
+async def _force_running(
+    database_url: str, search_id: str, *, heartbeat_age_seconds: int = 600
+) -> None:
+    """The search, its job and its reservation as a process killed mid-run leaves them."""
     engine = create_async_engine(database_url, poolclass=NullPool)
     try:
         async with engine.begin() as connection:
@@ -188,6 +230,56 @@ async def _force_running(database_url: str, search_id: str) -> None:
                 ),
                 {"id": search_id},
             )
+            await connection.execute(
+                text(
+                    "UPDATE jobs SET status = 'running', finished_at = NULL, "
+                    "heartbeat_at = now() - make_interval(secs => :age) WHERE search_id = :id"
+                ),
+                {"id": search_id, "age": heartbeat_age_seconds},
+            )
+            await connection.execute(
+                text(
+                    "UPDATE spend_entries SET status = 'reserved', amount_eur = 0, "
+                    "settled_at = NULL, created_at = now() - make_interval(secs => :age) "
+                    "WHERE search_id = :id"
+                ),
+                {"id": search_id, "age": heartbeat_age_seconds},
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _reopen_reservation(database_url: str, search_id: str) -> None:
+    engine = create_async_engine(database_url, poolclass=NullPool)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "UPDATE spend_entries SET status = 'reserved', amount_eur = NULL, "
+                    "settled_at = NULL, created_at = now() - interval '10 minutes' "
+                    "WHERE search_id = :id"
+                ),
+                {"id": search_id},
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _spend_entry(database_url: str, search_id: str) -> tuple[str, bool]:
+    """The reservation's status, and whether it was settled at its full amount."""
+    engine = create_async_engine(database_url, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            row = (
+                await connection.execute(
+                    text(
+                        "SELECT status, amount_eur = reserved_eur AS full "
+                        "FROM spend_entries WHERE search_id = :id"
+                    ),
+                    {"id": search_id},
+                )
+            ).one()
+            return row.status, bool(row.full)
     finally:
         await engine.dispose()
 

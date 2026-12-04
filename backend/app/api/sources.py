@@ -13,7 +13,7 @@ wall? One is a search to refine, the other is a source to stop counting on.
 
 from fastapi import APIRouter
 
-from app.api.deps import ContainerDep
+from app.api.deps import ContainerDep, UserDep
 from app.schemas.sources import SourceReliabilityOut, SourcesOut
 from app.services.adapters import stage_modes, use_page_reading
 
@@ -21,7 +21,7 @@ router = APIRouter(prefix="/sources", tags=["sources"])
 
 
 @router.get("", response_model=SourcesOut)
-async def sources(container: ContainerDep) -> SourcesOut:
+async def sources(container: ContainerDep, _user_id: UserDep) -> SourcesOut:
     settings = container.settings
     reading = use_page_reading(settings)
     records = await container.repository.source_reliability()

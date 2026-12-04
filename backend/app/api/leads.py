@@ -18,8 +18,9 @@ be read as a lead id.
 
 from fastapi import APIRouter
 
-from app.api.deps import ContainerDep, UserDep
+from app.api.deps import ContainerDep, PrincipalDep, UserDep
 from app.api.params import LeadQueryDep
+from app.models.spend import SpendKind
 from app.schemas.common import Paginated
 from app.schemas.lead import (
     AddNoteIn,
@@ -104,10 +105,14 @@ async def draft_outreach(
     lead_id: str,
     payload: OutreachIn,
     container: ContainerDep,
-    user_id: UserDep,
+    principal: PrincipalDep,
 ) -> OutreachOut:
+    user_id = principal.user_id
     lead = await container.leads.get(user_id, lead_id)
-    template = await container.templates.get(payload.template_id) if payload.template_id else None
+    template = (
+        await container.templates.get(user_id, payload.template_id) if payload.template_id else None
+    )
+    await _charge_writer(container, principal)
     current = payload.translate
     message = await container.outreach.draft(
         lead,
@@ -129,13 +134,14 @@ async def templatize_outreach(
     lead_id: str,
     payload: TemplatizeIn,
     container: ContainerDep,
-    user_id: UserDep,
+    principal: PrincipalDep,
 ) -> TemplateTextOut:
     """
     The message the user has for this lead, with the lead's own details made
     placeholders. Nothing is saved: the user checks it and saves it themselves.
     """
-    lead = await container.leads.get(user_id, lead_id)
+    lead = await container.leads.get(principal.user_id, lead_id)
+    await _charge_writer(container, principal)
     text = await container.outreach.templatize(
         lead,
         DraftText(body=payload.body, subject=payload.subject, invite_note=payload.invite_note),
@@ -159,7 +165,13 @@ async def record_sent_outreach(
     """
     The message went out from the user's own account — the app cannot send it,
     and cannot see it sent, so this is the user saying so.
+
+    The template it came from is remembered only if it is the caller's own: an id
+    of somebody else's template is dropped, never linked to.
     """
+    template_id = payload.template_id
+    if template_id and await container.templates.find(user_id, template_id) is None:
+        template_id = None
     lead = await container.leads.record_outreach(
         user_id,
         lead_id,
@@ -169,6 +181,14 @@ async def record_sent_outreach(
         body=payload.body,
         subject=payload.subject,
         recipient=payload.recipient,
-        template_id=payload.template_id,
+        template_id=template_id,
     )
     return LeadOut.model_validate(lead)
+
+
+async def _charge_writer(container, principal) -> None:
+    """A model-written draft is a paid call: charged, against the caps, before it is made."""
+    if container.outreach.paid:
+        await container.spend.charge(
+            principal, SpendKind.OUTREACH, container.settings.cost_per_outreach_eur
+        )

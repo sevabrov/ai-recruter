@@ -19,6 +19,9 @@ sqlalchemy[asyncio]==2.0.37
 asyncpg==0.30.0
 alembic==1.14.1
 
+# Verifying the AI assistant's per-request tokens (core/auth.py). HS256 only.
+PyJWT==2.10.1
+
 # Our own page reader for Instagram and Facebook: a headless Chromium
 # (`services/scraping/browser_reader.py`). The browser itself is installed by the
 # Dockerfile (`playwright install`), not by pip.

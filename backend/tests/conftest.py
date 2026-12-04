@@ -38,7 +38,7 @@ from tests.workspace import insert_workspace, load_workspace
 #: be a cache hit in the next one.
 TABLES = (
     "lead_notes, outreach_messages, outreach_templates, leads, search_rejections, jobs, "
-    "searches, users, scrape_cache"
+    "searches, user_identities, users, scrape_cache, spend_entries"
 )
 
 #: The wizard's "Fill example" scenario, in the shape the frontend posts.
@@ -104,10 +104,21 @@ def make_settings(database_url: str) -> Settings:
         # The session fixture already migrated; each app start would redo the work.
         run_migrations_on_startup=False,
         pipeline_step_delay_ms=0,
-        resume_running_searches=False,
+        recover_interrupted_searches=False,
         brave_search_api_key="",
         scrapegraph_api_key="",
         openai_api_key="",
+        # Limits off: the suite starts many searches at once and quotes are not
+        # money here. `tests/test_spending.py` turns each one on and checks it.
+        max_active_searches_per_user=0,
+        max_active_searches_per_workspace=0,
+        max_active_searches_system=0,
+        spend_cap_user_daily_eur=0,
+        spend_cap_user_monthly_eur=0,
+        spend_cap_workspace_daily_eur=0,
+        spend_cap_workspace_monthly_eur=0,
+        spend_cap_system_daily_eur=0,
+        spend_cap_system_monthly_eur=0,
         # Belt and braces: even handed a key, nothing here may call the live web.
         # The tests that do exercise the providers build them themselves, with a
         # mock transport (test_brave_provider, test_scrapegraph_extractor,
@@ -142,9 +153,26 @@ def fresh_client(empty_database: str):
         yield test_client
 
 
+def confirmed_start(client: TestClient, name: str, criteria: dict, **kwargs):
+    """
+    Start a search the way the wizard does: ask the price, then start it with that
+    price confirmed (a paid search is refused without it).
+    """
+    quote = client.post("/searches/estimate", json={"criteria": criteria}, **kwargs)
+    assert quote.status_code == 200, quote.text
+    return client.post(
+        "/searches",
+        json={
+            "name": name,
+            "criteria": criteria,
+            "confirmedMaxCostEur": quote.json()["maxCostEur"],
+        },
+        **kwargs,
+    )
+
+
 def start_search(client: TestClient, name: str = "MIHI Beauty Leaders Spain", **overrides) -> str:
-    criteria = {**MIHI_SPAIN, **overrides}
-    response = client.post("/searches", json={"name": name, "criteria": criteria})
+    response = confirmed_start(client, name, {**MIHI_SPAIN, **overrides})
     assert response.status_code == 202, response.text
     return response.json()["searchId"]
 

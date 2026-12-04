@@ -37,6 +37,8 @@ from app.models.template import OutreachTemplate
 def apply_search(row: SearchRow, search: Search) -> SearchRow:
     row.id = search.id
     row.user_id = search.user_id
+    row.workspace_id = search.workspace_id
+    row.idempotency_key = search.idempotency_key
     row.name = search.name
     row.status = search.status.value
     row.created_at = search.created_at
@@ -60,6 +62,8 @@ def to_search(row: SearchRow) -> Search:
         {
             "id": row.id,
             "user_id": row.user_id,
+            "workspace_id": row.workspace_id,
+            "idempotency_key": row.idempotency_key,
             "name": row.name,
             "status": row.status,
             "created_at": row.created_at,
@@ -264,6 +268,7 @@ def to_outreach(row: OutreachMessageRow) -> dict[str, Any]:
 # ------------------------------------------------------------------ templates
 def apply_template(row: OutreachTemplateRow, template: OutreachTemplate) -> None:
     row.id = template.id
+    row.user_id = template.user_id
     row.name = template.name
     row.language = template.language.value
     row.subject = template.subject
@@ -277,6 +282,7 @@ def apply_template(row: OutreachTemplateRow, template: OutreachTemplate) -> None
 def to_template(row: OutreachTemplateRow) -> OutreachTemplate:
     return OutreachTemplate(
         id=row.id,
+        user_id=row.user_id,
         name=row.name,
         language=row.language,
         subject=row.subject,
@@ -300,6 +306,8 @@ def apply_job(row: JobRow, job: Job) -> JobRow:
     row.created_at = job.created_at
     row.started_at = job.started_at
     row.finished_at = job.finished_at
+    row.instance_id = job.instance_id
+    row.heartbeat_at = job.heartbeat_at
     return row
 
 
@@ -316,6 +324,8 @@ def to_job(row: JobRow) -> Job:
             "created_at": row.created_at,
             "started_at": row.started_at,
             "finished_at": row.finished_at,
+            "instance_id": row.instance_id,
+            "heartbeat_at": row.heartbeat_at,
         }
     )
 

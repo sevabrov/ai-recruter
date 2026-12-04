@@ -224,6 +224,25 @@ export interface Search extends SearchSummary {
 export interface CreateSearchInput {
   name: string;
   criteria: SearchCriteria;
+  /**
+   * The price ceiling the user saw and accepted (`SearchEstimate.maxCostEur`).
+   * A paid search without it, or with less than the server's quote, is refused
+   * with 409 `cost_confirmation_required` and the quote to show instead.
+   */
+  confirmedMaxCostEur?: number;
+}
+
+/** What a refused start says about the limit it hit (409 / 429 bodies). */
+export interface StartRefusal {
+  code: "cost_confirmation_required" | "spend_cap_reached" | "too_many_active_searches";
+  detail: string;
+  maxCostEur?: number;
+  expectedCostEur?: number;
+  scope?: "user" | "workspace" | "system";
+  period?: "day" | "month";
+  capEur?: number;
+  usedEur?: number;
+  limit?: number;
 }
 
 export interface CreateSearchResponse {
@@ -725,7 +744,8 @@ export interface SearchService {
   parse(input: ParseBriefInput): Promise<ParsedBrief>;
   /** Price a search and preview its queries. Creates nothing, spends nothing. */
   estimate(criteria: SearchCriteria): Promise<SearchEstimate>;
-  create(input: CreateSearchInput): Promise<CreateSearchResponse>;
+  /** `idempotencyKey`: the same key again returns the search it started, not a new one. */
+  create(input: CreateSearchInput, idempotencyKey?: string): Promise<CreateSearchResponse>;
   cancel(id: string): Promise<Search>;
   leads(id: string, filters?: LeadFilters): Promise<Paginated<Lead>>;
   /** Everything the run turned away, so a thin result can be checked, not believed. */

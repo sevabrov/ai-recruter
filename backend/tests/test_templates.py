@@ -206,6 +206,7 @@ def person(**fields) -> Lead:
 def template() -> OutreachTemplate:
     return OutreachTemplate(
         id="tpl_1",
+        user_id="user_demo",
         name="T",
         language=OutreachLanguage.UK,
         body=placeholders.normalize(UK_TEMPLATE) or "",

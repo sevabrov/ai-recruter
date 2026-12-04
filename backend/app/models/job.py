@@ -38,3 +38,6 @@ class Job(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    #: The process running it and its last sign of life (`JobService.recover`).
+    instance_id: str | None = None
+    heartbeat_at: datetime | None = None

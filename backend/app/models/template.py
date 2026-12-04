@@ -4,7 +4,7 @@ A message template the team wrote once and sends to many people.
 The words are the team's; only the placeholders change from person to person —
 `{name}`, `{city}`, `{country}`, `{company}` from the lead's profile, and
 `{about}`, one sentence about what stands out on it. Templates are shared by the
-whole workspace for now: there is one account until sign-ups arrive (spec §55).
+author's own: private to the account that wrote it (spec §55).
 """
 
 from datetime import UTC, datetime
@@ -16,6 +16,8 @@ from app.models.common import OutreachLanguage
 
 class OutreachTemplate(BaseModel):
     id: str
+    #: The account that wrote it; nobody else sees, fills in or changes it.
+    user_id: str
     name: str
     #: The language the template is written in; a draft from it starts in it.
     language: OutreachLanguage

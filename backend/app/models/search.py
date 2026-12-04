@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.models.common import (
     DEFAULT_SIGNAL_WEIGHTS,
+    DEV_WORKSPACE_ID,
     SCORED_SIGNALS,
     GeoLocation,
     SearchStage,
@@ -451,6 +452,9 @@ class SearchUsage(BaseModel):
 class Search(BaseModel):
     id: str
     user_id: str
+    workspace_id: str = DEV_WORKSPACE_ID
+    #: The caller's `Idempotency-Key`: a retried start returns this search.
+    idempotency_key: str | None = None
     name: str
     status: SearchStatus = SearchStatus.DRAFT
 
